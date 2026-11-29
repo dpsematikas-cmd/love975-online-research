@@ -22,6 +22,30 @@ th{background:#d71920;color:white}
 </head>
 <body>
 <div class="wrap">
+{% if archive_page %}
+<h1>Αρχείο ερευνών</h1>
+<a class="btn secondary" href="{{ url_for('admin') }}">Επιστροφή στην ενεργή έρευνα</a>
+<label for="archiveSearch">Αναζήτηση έρευνας</label>
+<input id="archiveSearch" placeholder="Όνομα ή ημερομηνία">
+<label for="archiveSort">Ταξινόμηση</label>
+<select id="archiveSort"><option value="new">Νεότερες πρώτα</option><option value="old">Παλαιότερες πρώτα</option><option value="count">Περισσότερες συμμετοχές</option></select>
+<div id="archiveList">
+{% for a in archives %}
+<details class="archive-item" data-id="{{ a.id }}" data-count="{{ a.participants_count }}" data-search="{{ a.name or '' }} {{ a.closed_at or '' }}" style="border:1px solid #ddd;border-radius:12px;padding:14px;margin:12px 0">
+<summary style="cursor:pointer"><b>{{ a.name or '-' }}</b> · {{ a.closed_at or '-' }} · {{ a.songs_count }} τραγούδια · {{ a.participants_count }} συμμετοχές</summary>
+<a class="btn secondary" href="{{ url_for('export_archive_excel', archive_id=a.id) }}">Λήψη Excel</a>
+<div style="overflow-x:auto"><table><tr><th>Τίτλος</th><th>Καλλιτέχνης</th><th>N</th><th>Positive</th><th>Fav</th><th>Like</th><th>So&So</th><th>Burn</th><th>Negative</th><th>Unfam</th><th>Total</th></tr>
+{% for r in a.results %}<tr><td>{{ r.title }}</td><td>{{ r.artist }}</td><td>{{ r.n }}</td><td>{{ r.positive }}%</td><td>{{ r.fav }}%</td><td>{{ r.like_score }}%</td><td>{{ r.soso }}%</td><td>{{ r.burn }}%</td><td>{{ r.negative }}%</td><td>{{ r.unfamiliarity }}%</td><td>{{ r.total_score }}%</td></tr>{% endfor %}
+</table></div></details>
+{% else %}<p>Δεν υπάρχουν αρχειοθετημένες έρευνες.</p>{% endfor %}
+</div>
+<script>
+const search=document.getElementById('archiveSearch'), sort=document.getElementById('archiveSort'), list=document.getElementById('archiveList');
+function refreshArchives(){const q=search.value.toLocaleLowerCase('el');const items=[...list.querySelectorAll('.archive-item')];items.sort((a,b)=>sort.value==='count'?Number(b.dataset.count)-Number(a.dataset.count):sort.value==='old'?Number(a.dataset.id)-Number(b.dataset.id):Number(b.dataset.id)-Number(a.dataset.id));items.forEach(el=>{el.hidden=!el.dataset.search.toLocaleLowerCase('el').includes(q);list.appendChild(el)})}
+search.addEventListener('input',refreshArchives);sort.addEventListener('change',refreshArchives);
+</script>
+{% else %}
+<div class="notice"><b>TEST MODE:</b> <a class="btn" href="{{ url_for('test_mode.admin') }}">Άνοιγμα δοκιμαστικού Control Panel</a> — ξεχωριστά τραγούδια, συμμετοχές και Excel.</div>
 <div class="notice"><b>Νέα λειτουργία:</b> Όταν τελειώσει μια έρευνα, πάτα πρώτα <b>Κατέβασμα Excel</b> και μετά <b>Κλείσιμο έρευνας & διαγραφή mp3</b>. Τα αποτελέσματα μένουν, αλλά τα audio files φεύγουν από τον server.</div>
 
 <div style="text-align:center;margin-bottom:20px">
@@ -41,6 +65,7 @@ th{background:#d71920;color:white}
 {% endif %}
 
 <p>
+<a class="btn secondary" href="{{ url_for('admin_archives') }}">Αρχείο ερευνών ({{ archives|length }})</a>
 <a class="btn" href="{{ url_for('survey') }}" target="_blank">Άνοιγμα έρευνας ακροατή</a>
 <a class="btn secondary" href="{{ url_for('export_excel') }}">Κατέβασμα Excel</a>
 </p>
@@ -135,23 +160,7 @@ th{background:#d71920;color:white}
 {% endfor %}
 </table>
 
-{% if archives %}
-<h2>Ιστορικό ερευνών</h2>
-<table>
-<tr><th>#</th><th>Όνομα</th><th>Κλείσιμο</th><th>Τραγούδια</th><th>Συμμετοχές</th><th>Export</th></tr>
-{% for a in archives %}
-<tr>
-<td>{{ a.id }}</td>
-<td>{{ a.name or '-' }}</td>
-<td>{{ a.closed_at or '-' }}</td>
-<td>{{ a.songs_count }}</td>
-<td>{{ a.participants_count }}</td>
-<td><a class="btn secondary" href="{{ url_for('export_archive_excel', archive_id=a.id) }}">Excel</a></td>
-</tr>
-{% endfor %}
-</table>
 {% endif %}
-
 </div>
 </body>
 </html>
