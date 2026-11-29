@@ -768,6 +768,19 @@ def admin():
         max_songs=30
     )
 
+@app.route("/admin/archives")
+@login_required
+def admin_archives():
+    conn = db()
+    try:
+        archives = [dict(a) for a in get_archives(conn)]
+        for a in archives:
+            a["results"] = conn.execute("SELECT * FROM survey_archive_results WHERE archive_id=? ORDER BY total_score DESC", (a["id"],)).fetchall()
+        return render_template("admin.html", archive_page=True, archives=archives)
+    finally:
+        conn.close()
+
+
 @app.route("/uploads/<filename>")
 def uploaded_file(filename):
     return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
@@ -946,6 +959,7 @@ def export_excel():
 
 
 @app.route("/export_archive_excel/<int:archive_id>")
+@login_required
 def export_archive_excel(archive_id):
     init_db()
     conn = db()
