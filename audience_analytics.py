@@ -38,6 +38,27 @@ def build_audience(rows):
     today = datetime.now().date()
     days = [(today-timedelta(days=i)).isoformat() for i in range(13,-1,-1)]
     daily = Counter((row["created_at"] or "")[:10] for row in rows)
-    return dict(total=len(rows), cards=cards, daily=[
+    # Exact joint profiles; multi-select combinations remain intact.
+    groups = {}
+    for row in rows:
+        gender = row["gender"] if "gender" in row.keys() else None
+        place = " | ".join(sorted({v.strip() for v in (row["listening_places"] or "").split("|") if v.strip()}))
+        if not row["age"] or not place:
+            continue
+        key = (row["age"], gender or "Δεν καταγράφηκε", place)
+        groups.setdefault(key, []).append(row)
+    profiles = []
+    for (age, gender, place), members in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))[:3]:
+        if len(members) < 5:
+            continue
+        details = {}
+        for field in ("listening_times", "listening_method", "favorite_station", "area"):
+            counts = Counter()
+            for member in members:
+                counts.update({v.strip() for v in (member[field] or "").split("|") if v.strip()})
+            details[field] = [{"label": label, "count": n} for label,n in counts.most_common(3)]
+        profiles.append(dict(age=age, gender=gender, place=place, count=len(members),
+                             pct=round(100*len(members)/len(rows),1), details=details))
+    return dict(total=len(rows), cards=cards, profiles=profiles, daily=[
         dict(day=d, count=daily[d]) for d in days
     ])
