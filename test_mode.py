@@ -54,6 +54,11 @@ def admin_only():
 def normalize(email):
     return (email or "").strip().lower()
 
+def split_song_name(stem):
+    import re
+    parts=re.split(r"\s+[-–—−]\s+",stem.strip(),maxsplit=1)
+    return (parts[0].strip(),parts[1].strip()) if len(parts)==2 and all(p.strip() for p in parts) else ("",stem.strip())
+
 def songs_for(con):
     return con.execute("SELECT * FROM test_songs ORDER BY id").fetchall()
 
@@ -77,8 +82,7 @@ def admin():
                 if con.execute("SELECT 1 FROM test_songs WHERE original_filename=?", (original,)).fetchone():
                     continue
                 stem = os.path.splitext(original)[0]
-                parts = stem.split(" - ", 1)
-                artist, title = (parts[0], parts[1]) if len(parts) == 2 else ("", stem)
+                artist, title = split_song_name(stem)
                 filename = datetime.now().strftime("%Y%m%d%H%M%S%f") + "_" + secure_filename(original)
                 f.save(os.path.join(TEST_UPLOADS, filename))
                 con.execute("INSERT INTO test_songs (title,artist,filename,original_filename,created_at) VALUES (?,?,?,?,?)",
@@ -86,6 +90,28 @@ def admin():
                 added += 1
             con.commit()
             msg = f"Προστέθηκαν {added} δοκιμαστικά τραγούδια."
+        elif action in ("edit_song","repair_metadata"):
+            if not hmac.compare_digest(request.form.get("csrf",""),session.get("song_edit_csrf","!")):
+                con.close()
+                return "Forbidden",403
+            if action=="edit_song":
+                artist=request.form.get("artist","").strip()
+                title=request.form.get("title","").strip()
+                if title and len(title)<=500 and len(artist)<=500:
+                    con.execute("UPDATE test_songs SET artist=?,title=? WHERE id=?",(artist,title,request.form.get("song_id")))
+                    msg="Τα στοιχεία ενημερώθηκαν."
+                else:
+                    msg="Απαιτείται έγκυρος τίτλος."
+            else:
+                fixed=0
+                for song in songs_for(con):
+                    if not (song["artist"] or "").strip():
+                        artist,title=split_song_name(song["title"])
+                        if artist:
+                            con.execute("UPDATE test_songs SET artist=?,title=? WHERE id=?",(artist,title,song["id"]))
+                            fixed+=1
+                msg=f"Διορθώθηκαν {fixed} τίτλοι. Audio και ψήφοι δεν άλλαξαν."
+            con.commit()
         elif action == "reset":
             # Clear only TEST data and TEST audio; live DB and audio are never touched.
             filenames = [x["filename"] for x in songs_for(con)]
@@ -106,13 +132,15 @@ def admin():
                 try: os.remove(os.path.join(TEST_UPLOADS, song["filename"]))
                 except FileNotFoundError: pass
                 msg = "Το δοκιμαστικό τραγούδι διαγράφηκε."
+    if not session.get("song_edit_csrf"):
+        session["song_edit_csrf"]=secrets.token_urlsafe(32)
     songs = songs_for(con)
     invite_token = con.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
     participants = con.execute("SELECT COUNT(*) FROM test_participants").fetchone()[0]
     summary = summary_for(con)
     con.close()
     return render_template("test_admin.html", songs=songs, participants_count=participants,
-                           summary=summary, message=msg, invite_token=invite_token)
+                           summary=summary, message=msg, invite_token=invite_token, song_edit_csrf=session["song_edit_csrf"])
 
 @test_bp.route("/")
 def survey():
