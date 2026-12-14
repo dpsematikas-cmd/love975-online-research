@@ -282,6 +282,8 @@ def filter_audience_rows(rows):
 def analytics():
     if not admin_only():
         return redirect(url_for("admin_login"))
+    view = request.args.get("view", "overview")
+    if view not in ("overview", "audience", "music", "cross"): view = "overview"
     if request.args.get("demo") == "1":
         from random import Random
         from datetime import timedelta
@@ -290,17 +292,27 @@ def analytics():
         stations = ["LOVE 97,5","Σταθμός A","Σταθμός B","Σταθμός C"]
         rows = [dict(age=rng.choice(ages), area=rng.choice(["Αθήνα","Πειραιάς","Γλυφάδα","Χαλάνδρι"]), favorite_station=rng.choice(stations), weekly_stations=" | ".join(rng.sample(stations,2)), listening_places=rng.choice(["Σπίτι","Αυτοκίνητο","Εργασία","Σπίτι | Αυτοκίνητο"]), listening_method=rng.choice(["FM","Internet","FM και Internet"]), listening_times=rng.choice(["Πρωί","Μεσημέρι","Απόγευμα","Βράδυ"]), created_at=(datetime.now()-timedelta(days=rng.randrange(14))).isoformat()) for _ in range(500)]
         rows, options, selected, period = filter_audience_rows(rows)
-        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True, options=options, selected=selected, period=period)
+        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True, view=view, music=[], options=options, selected=selected, period=period)
     con = connection()
     try:
-        rows = con.execute("""SELECT age, area, favorite_station,
+        rows = con.execute("""SELECT id, age, area, favorite_station,
             weekly_stations, listening_places, listening_method, listening_times, created_at
             FROM test_participants""").fetchall()
         rows, options, selected, period = filter_audience_rows(rows)
         audience = build_audience(rows)
-        summary = [r for r in summary_for(con) if r["N"] > 0][:5]
+        music = summary_for(con)
+        summary = [r for r in music if r["N"] > 0][:5]
+        if view == "cross":
+            ids = {row["id"] for row in rows}
+            counts = current_app.config["TEST_COUNTS_FN"]
+            metrics = current_app.config["TEST_METRICS_FN"]
+            music = []
+            for song in songs_for(con):
+                answers = [a for a in con.execute("SELECT participant_id, answer_code FROM test_answers WHERE song_id=?", (song["id"],)) if a["participant_id"] in ids]
+                music.append(dict(TITLE=song["title"], ARTIST=song["artist"], **metrics(counts(answers), len(answers))))
+            music.sort(key=lambda r:r["TOTAL_SCORE"], reverse=True)
         song_count = len(songs_for(con))
     finally:
         con.close()
     return render_template("audience_analytics.html", audience=audience,
-                           summary=summary, song_count=song_count, options=options, selected=selected, period=period)
+                           summary=summary, song_count=song_count, view=view, music=music, options=options, selected=selected, period=period)
