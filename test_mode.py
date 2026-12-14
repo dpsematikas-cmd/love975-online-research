@@ -608,3 +608,24 @@ def render_music_library(con, library, demo):
     if request.args.get("view") == "powergold":
         return render_template("powergold_intelligence.html",entries=entries,demo=demo,positive=positive,burn=burn,profile=profile)
     return render_template("music_library.html",entries=entries,demo=demo,positive=positive,burn=burn)
+
+
+@test_bp.route("/research-import",methods=["GET","POST"])
+def research_import():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    from research_import import inspect_workbook
+    if not session.get("import_csrf"):
+        session["import_csrf"]=secrets.token_urlsafe(32)
+    result,error=None,None
+    if request.method=="POST":
+        if not hmac.compare_digest(request.form.get("csrf",""),session["import_csrf"]):
+            return "Forbidden",403
+        try:
+            upload=request.files.get("workbook")
+            if not upload or not upload.filename.lower().endswith(".xlsx"):
+                raise ValueError("Select an XLSX workbook")
+            result=inspect_workbook(upload.stream.read(8*1024*1024+1),request.form.get("sheet"),int(request.form.get("header",1)),int(request.form.get("levels",1)))
+        except Exception:
+            error="Δεν ήταν δυνατή η ανάγνωση. Ελέγξτε το XLSX, το φύλλο και τις γραμμές επικεφαλίδων (όριο 8 MB / 300 στήλες)."
+    return render_template("research_import.html",result=result,error=error,csrf=session["import_csrf"])
