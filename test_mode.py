@@ -521,3 +521,60 @@ def render_song_profile(songs, members, score_fn, demo):
                 groups.append(dict(label=value,score=s))
         sections.append(dict(label=label,groups=groups))
     return render_template("song_profile.html",song=overall,sections=sections,demo=demo,back=url_for("test_mode.analytics",**{k:v for k,v in request.args.items() if k not in ("song_profile","title","artist")}))
+
+
+@test_bp.route("/song-history", methods=["GET","POST"])
+def song_history():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import json
+    demo = request.args.get("demo") == "1"
+    con = connection()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS test_history_snapshots (
+            id INTEGER PRIMARY KEY, label TEXT NOT NULL, created_at TEXT NOT NULL,
+            results TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE)""")
+        con.commit()
+        if not session.get("history_csrf"):
+            session["history_csrf"] = secrets.token_urlsafe(32)
+        error = None
+        if request.method == "POST":
+            if demo or not hmac.compare_digest(request.form.get("csrf",""),session["history_csrf"]):
+                return "Forbidden",403
+            import hashlib
+            label = request.form.get("label","").strip()[:100]
+            con.execute("BEGIN IMMEDIATE")
+            results = [s for s in summary_for(con) if s["N"] > 0]
+            raw = json.dumps(results,ensure_ascii=False,sort_keys=True)
+            fingerprint = hashlib.sha256(raw.encode()).hexdigest()
+            if not label or not results:
+                error = "Χρειάζεται τίτλος έρευνας και τουλάχιστον μία αξιολόγηση."
+            elif con.execute("SELECT 1 FROM test_history_snapshots WHERE fingerprint=?",(fingerprint,)).fetchone():
+                error = "Τα ίδια συγκεντρωτικά αποτελέσματα έχουν ήδη αποθηκευτεί."
+            else:
+                con.execute("INSERT INTO test_history_snapshots(label,created_at,results,fingerprint) VALUES (?,?,?,?)",(label,datetime.now().isoformat(),raw,fingerprint))
+                con.commit()
+                return redirect(url_for("test_mode.song_history"))
+            con.rollback()
+        if demo:
+            snapshots = []
+            for i,(month,n) in enumerate([("2026-05-15",320),("2026-06-15",410),("2026-09-15",380),("2026-10-15",450),("2026-11-15",500)]):
+                results = []
+                for j,(artist,title) in enumerate([("George Michael","Careless Whisper"),("ABBA","Dancing Queen"),("Queen","Radio Ga Ga")]):
+                    results.append(dict(ARTIST=artist,TITLE=title,N=n,POSITIVE=[69,72,75,73,78][i]-j*3,BURN=[7,8,12,11,9][i]+j,TOTAL_SCORE=[52,55,57,56,60][i]-j*2))
+                snapshots.append(dict(label="Demo "+month,created_at=month,results=results))
+        else:
+            snapshots = [dict(label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
+        library = {}
+        for snap in snapshots:
+            for s in snap["results"]:
+                key = (s["ARTIST"] or "",s["TITLE"])
+                library.setdefault(key,[]).append(dict(label=snap["label"],date=snap["created_at"][:10],score=s))
+        if not demo:
+            for s in songs_for(con):
+                library.setdefault((s["artist"] or "",s["title"]),[])
+        title,artist = request.args.get("title"),request.args.get("artist","")
+        selected = library.get((artist,title),[]) if title else []
+        return render_template("song_history.html",demo=demo,library=sorted(library.items()),selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"])
+    finally:
+        con.close()
