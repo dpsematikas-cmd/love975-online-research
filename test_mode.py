@@ -12,6 +12,7 @@ from io import BytesIO
 import pandas as pd
 from flask import Blueprint, request, render_template, redirect, url_for, session, jsonify, send_file, send_from_directory, current_app
 from werkzeug.utils import secure_filename
+from audience_analytics import build_audience
 
 test_bp = Blueprint("test_mode", __name__, url_prefix="/test-mode")
 DATA_DIR = os.environ.get("DATA_DIR", os.path.join(os.path.dirname(__file__), "data"))
@@ -263,3 +264,20 @@ def export_excel():
     out.seek(0)
     return send_file(out,as_attachment=True,download_name="love975_TEST_results.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@test_bp.route("/analytics")
+def analytics():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    con = connection()
+    try:
+        audience = build_audience(con.execute("""SELECT age, area, favorite_station,
+            weekly_stations, listening_places, listening_method, listening_times, created_at
+            FROM test_participants""").fetchall())
+        summary = [r for r in summary_for(con) if r["N"] > 0][:5]
+        song_count = len(songs_for(con))
+    finally:
+        con.close()
+    return render_template("audience_analytics.html", audience=audience,
+                           summary=summary, song_count=song_count)
