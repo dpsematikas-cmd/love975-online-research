@@ -16,7 +16,7 @@ DB_PATH = os.path.join(DATA_DIR, "music_research.db")
 ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "aac"}
 
 app = Flask(__name__)
-app.secret_key = 'LOVE975_SECRET_KEY_2026'
+app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -503,8 +503,8 @@ def get_archives(conn):
 
 
 
-ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "Dimitris1971#"
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
 def login_required(f):
     @wraps(f)
@@ -522,7 +522,7 @@ def admin_login():
         username = request.form.get("username", "")
         password = request.form.get("password", "")
 
-        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        if ADMIN_PASSWORD and username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
             session["admin_logged_in"] = True
             return redirect(url_for("admin"))
         else:
