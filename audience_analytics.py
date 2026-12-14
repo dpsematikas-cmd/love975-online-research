@@ -13,6 +13,8 @@ FIELDS = [
     ("listening_method", "Τρόπος ακρόασης", False),
     ("listening_times", "Ώρες ακρόασης", True),
     ("area", "Περιοχή κατοικίας", False),
+    ("postal_code", "Ταχυδρομικός κώδικας", False),
+    ("listening_duration", "Διάρκεια ημερήσιας ακρόασης", False),
 ]
 
 def build_audience(rows):
@@ -34,7 +36,7 @@ def build_audience(rows):
             ordered = sorted(counts.items(), key=lambda x: (-x[1], x[0]))
         cards.append(dict(field=field, title=title, base=base, multi=multi, items=[
             dict(label=k, count=n, pct=round(100*n/base, 1) if base else 0)
-            for k,n in ordered
+            for k,n in ordered if field != "postal_code" or n >= 5
         ]))
     today = datetime.now().date()
     days = [(today-timedelta(days=i)).isoformat() for i in range(13,-1,-1)]
