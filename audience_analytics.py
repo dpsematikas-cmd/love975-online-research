@@ -6,6 +6,7 @@ AGE_ORDER = ["12-17", "15-24", "18-24", "25-34", "35-44", "45-54", "55-64", "65-
 
 FIELDS = [
     ("age", "Ηλικιακή κατανομή", False),
+    ("gender", "Κατανομή φύλου", False),
     ("favorite_station", "Αγαπημένος σταθμός", False),
     ("weekly_stations", "Άλλοι σταθμοί", True),
     ("listening_places", "Χώρος ακρόασης", True),
@@ -21,7 +22,7 @@ def build_audience(rows):
         counts = Counter()
         base = 0
         for row in rows:
-            raw = (row[field] or "").strip()
+            raw = (row[field] or "").strip() if field in row.keys() else ""
             values = {v.strip() for v in (raw.split("|") if multi else [raw]) if v.strip()}
             if values:
                 base += 1
@@ -31,7 +32,7 @@ def build_audience(rows):
             ordered += [(k, n) for k, n in counts.items() if k not in AGE_ORDER]
         else:
             ordered = sorted(counts.items(), key=lambda x: (-x[1], x[0]))
-        cards.append(dict(title=title, base=base, multi=multi, items=[
+        cards.append(dict(field=field, title=title, base=base, multi=multi, items=[
             dict(label=k, count=n, pct=round(100*n/base, 1) if base else 0)
             for k,n in ordered
         ]))
