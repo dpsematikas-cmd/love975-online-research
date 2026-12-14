@@ -322,6 +322,8 @@ def analytics():
                     answers.append({"answer_code":code})
                 result.append(dict(TITLE=title,ARTIST=artist,**metrics(counts(answers),len(answers))))
             return sorted(result,key=lambda s:s["TOTAL_SCORE"],reverse=True)
+        if request.args.get("song_profile") == "1":
+            return render_song_profile(songs, rows if view == "cross" else all_rows, demo_scores, True)
         if view == "music":
             rows = all_rows
         overall = demo_scores(all_rows)
@@ -336,6 +338,18 @@ def analytics():
         rows, options, selected, period = filter_audience_rows(rows)
         if view == "music":
             rows = all_rows
+        if request.args.get("song_profile") == "1":
+            songs = [(s["artist"],s["title"]) for s in songs_for(con)]
+            def real_scores(members):
+                ids = {m["id"] for m in members}
+                counts = current_app.config["TEST_COUNTS_FN"]
+                metrics = current_app.config["TEST_METRICS_FN"]
+                result = []
+                for s in songs_for(con):
+                    answers = [a for a in con.execute("SELECT participant_id,answer_code FROM test_answers WHERE song_id=?", (s["id"],)) if a["participant_id"] in ids]
+                    result.append(dict(TITLE=s["title"],ARTIST=s["artist"],**metrics(counts(answers),len(answers))))
+                return result
+            return render_song_profile(songs, rows, real_scores, False)
         audience = build_audience(rows)
         music = summary_for(con)
         summary = [r for r in music if r["N"] > 0][:5]
@@ -485,3 +499,23 @@ def station_profile():
         return render_template("station_profile.html",profile=profile,formats=formats,ages=ages,decades=decades,error=error,saved=request.args.get("saved")=="1",csrf=session["station_profile_csrf"])
     finally:
         con.close()
+
+
+def render_song_profile(songs, members, score_fn, demo):
+    title, artist = request.args.get("title",""), request.args.get("artist","")
+    if songs.count((artist,title)) != 1:
+        return "Song not found or ambiguous",404
+    def score(group):
+        return next((s for s in score_fn(group) if s["TITLE"] == title and s["ARTIST"] == artist),None)
+    overall = score(members)
+    sections = []
+    for field,label in [("age","Ηλικία"),("gender","Φύλο"),("favorite_station","Αγαπημένος σταθμός")]:
+        values = sorted({m[field] or "Δεν καταγράφηκε" for m in members})
+        groups = []
+        for value in values:
+            group = [m for m in members if (m[field] or "Δεν καταγράφηκε") == value]
+            s = score(group)
+            if s and s["N"] >= 5:
+                groups.append(dict(label=value,score=s))
+        sections.append(dict(label=label,groups=groups))
+    return render_template("song_profile.html",song=overall,sections=sections,demo=demo,back=url_for("test_mode.analytics",**{k:v for k,v in request.args.items() if k not in ("song_profile","title","artist")}))
