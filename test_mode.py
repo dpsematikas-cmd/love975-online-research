@@ -322,6 +322,8 @@ def analytics():
                     answers.append({"answer_code":code})
                 result.append(dict(TITLE=title,ARTIST=artist,**metrics(counts(answers),len(answers))))
             return sorted(result,key=lambda s:s["TOTAL_SCORE"],reverse=True)
+        if view == "music":
+            rows = all_rows
         overall = demo_scores(all_rows)
         music = demo_scores(rows) if view == "cross" else overall
         return render_template("audience_analytics.html", audience=build_audience(rows), summary=overall[:5], song_count=len(songs), demo=True, view=view, music=music, options=options, selected=selected, period=period)
@@ -330,7 +332,10 @@ def analytics():
         rows = con.execute("""SELECT id, age, area, favorite_station, gender, postal_code, listening_duration,
             weekly_stations, listening_places, listening_method, listening_times, created_at
             FROM test_participants""").fetchall()
+        all_rows = rows
         rows, options, selected, period = filter_audience_rows(rows)
+        if view == "music":
+            rows = all_rows
         audience = build_audience(rows)
         music = summary_for(con)
         summary = [r for r in music if r["N"] > 0][:5]
