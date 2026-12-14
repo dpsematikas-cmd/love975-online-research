@@ -266,6 +266,18 @@ def export_excel():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def filter_audience_rows(rows):
+    from datetime import timedelta
+    rows = list(rows)
+    options = {k: sorted({row[k] for row in rows if row[k]}) for k in ("age","favorite_station","area")}
+    selected = {k: request.args.get(k,"") for k in options}
+    period = request.args.get("period","all")
+    if period in ("14","90","365"):
+        cutoff = (datetime.now().date()-timedelta(days=int(period)-1)).isoformat()
+        rows = [row for row in rows if (row["created_at"] or "")[:10] >= cutoff]
+    rows = [row for row in rows if all(not v or row[k] == v for k,v in selected.items())]
+    return rows, options, selected, period
+
 @test_bp.route("/analytics")
 def analytics():
     if not admin_only():
@@ -277,15 +289,18 @@ def analytics():
         ages = ["18-24","25-34","35-44","45-54","55-64","65-74","75+"]
         stations = ["LOVE 97,5","Σταθμός A","Σταθμός B","Σταθμός C"]
         rows = [dict(age=rng.choice(ages), area=rng.choice(["Αθήνα","Πειραιάς","Γλυφάδα","Χαλάνδρι"]), favorite_station=rng.choice(stations), weekly_stations=" | ".join(rng.sample(stations,2)), listening_places=rng.choice(["Σπίτι","Αυτοκίνητο","Εργασία","Σπίτι | Αυτοκίνητο"]), listening_method=rng.choice(["FM","Internet","FM και Internet"]), listening_times=rng.choice(["Πρωί","Μεσημέρι","Απόγευμα","Βράδυ"]), created_at=(datetime.now()-timedelta(days=rng.randrange(14))).isoformat()) for _ in range(500)]
-        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True)
+        rows, options, selected, period = filter_audience_rows(rows)
+        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True, options=options, selected=selected, period=period)
     con = connection()
     try:
-        audience = build_audience(con.execute("""SELECT age, area, favorite_station,
+        rows = con.execute("""SELECT age, area, favorite_station,
             weekly_stations, listening_places, listening_method, listening_times, created_at
-            FROM test_participants""").fetchall())
+            FROM test_participants""").fetchall()
+        rows, options, selected, period = filter_audience_rows(rows)
+        audience = build_audience(rows)
         summary = [r for r in summary_for(con) if r["N"] > 0][:5]
         song_count = len(songs_for(con))
     finally:
         con.close()
     return render_template("audience_analytics.html", audience=audience,
-                           summary=summary, song_count=song_count)
+                           summary=summary, song_count=song_count, options=options, selected=selected, period=period)
