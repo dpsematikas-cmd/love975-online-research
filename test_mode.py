@@ -573,7 +573,7 @@ def song_history():
         if not demo:
             for s in songs_for(con):
                 library.setdefault((s["artist"] or "",s["title"]),[])
-        if request.args.get("view") == "library":
+        if request.args.get("view") in ("library","powergold"):
             return render_music_library(con, library, demo)
         title,artist = request.args.get("title"),request.args.get("artist","")
         selected = library.get((artist,title),[]) if title else []
@@ -605,4 +605,6 @@ def render_music_library(con, library, demo):
         if latest and positive is not None and latest["score"]["POSITIVE"]<positive: flags.append("low")
         entries.append(dict(artist=artist,title=title,count=len(history),latest=latest,delta=delta,days=days,flags=flags))
     entries.sort(key=lambda e:(e["artist"].casefold(),e["title"].casefold()))
+    if request.args.get("view") == "powergold":
+        return render_template("powergold_intelligence.html",entries=entries,demo=demo,positive=positive,burn=burn,profile=profile)
     return render_template("music_library.html",entries=entries,demo=demo,positive=positive,burn=burn)
