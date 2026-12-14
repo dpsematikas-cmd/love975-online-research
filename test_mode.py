@@ -392,6 +392,8 @@ def metadata_year():
         cached = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
         if cached and data.get("manual") is None and (cached["source"] == "manual" or not data.get("review")):
             return jsonify({**dict(cached), "status":"cached"})
+        if data.get("cache_only") is True:
+            return jsonify({**dict(cached), "status":"cached"}) if cached else jsonify(year=None,status="missing")
         if data.get("manual") is not None:
             year = data["manual"]
             if type(year) is not int or not 1900 <= year <= date.today().year:
