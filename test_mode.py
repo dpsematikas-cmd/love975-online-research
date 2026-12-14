@@ -269,13 +269,13 @@ def export_excel():
 def filter_audience_rows(rows):
     from datetime import timedelta
     rows = list(rows)
-    options = {k: sorted({row[k] for row in rows if row[k]}) for k in ("age","favorite_station","area")}
+    options = {k: sorted({v.strip() for row in rows if k in row.keys() for v in (row[k] or "").split("|") if v.strip()}) for k in ("age","favorite_station","area","gender","listening_places","listening_times","listening_method")}
     selected = {k: request.args.get(k,"") for k in options}
     period = request.args.get("period","all")
     if period in ("14","90","365"):
         cutoff = (datetime.now().date()-timedelta(days=int(period)-1)).isoformat()
         rows = [row for row in rows if (row["created_at"] or "")[:10] >= cutoff]
-    rows = [row for row in rows if all(not v or row[k] == v for k,v in selected.items())]
+    rows = [row for row in rows if all(not v or (k in row.keys() and v in {part.strip() for part in (row[k] or "").split("|")}) for k,v in selected.items())]
     return rows, options, selected, period
 
 @test_bp.route("/analytics")
