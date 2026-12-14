@@ -573,8 +573,36 @@ def song_history():
         if not demo:
             for s in songs_for(con):
                 library.setdefault((s["artist"] or "",s["title"]),[])
+        if request.args.get("view") == "library":
+            return render_music_library(con, library, demo)
         title,artist = request.args.get("title"),request.args.get("artist","")
         selected = library.get((artist,title),[]) if title else []
         return render_template("song_history.html",demo=demo,library=sorted(library.items()),selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"])
     finally:
         con.close()
+
+
+def render_music_library(con, library, demo):
+    import json
+    from datetime import date
+    row = con.execute("SELECT value FROM test_settings WHERE key=?",("station_profile_v1",)).fetchone()
+    profile = json.loads(row["value"]) if row else {}
+    def threshold(key):
+        value = str(profile.get(key,""))
+        return int(value) if value.isascii() and value.isdigit() and len(value)<=3 and int(value)<=100 else None
+    positive, burn = threshold("positive"), threshold("burn")
+    entries = []
+    for (artist,title),history in library.items():
+        latest = history[-1] if history else None
+        previous = history[-2] if len(history)>1 else None
+        delta = round(latest["score"]["POSITIVE"]-previous["score"]["POSITIVE"],2) if previous else None
+        days = (date.today()-date.fromisoformat(latest["date"])).days if latest else None
+        flags = []
+        if not latest: flags.append("untested")
+        if delta is not None and delta>0: flags.append("rising")
+        if delta is not None and delta<0: flags.append("falling")
+        if latest and burn is not None and latest["score"]["BURN"]>burn: flags.append("burn")
+        if latest and positive is not None and latest["score"]["POSITIVE"]<positive: flags.append("low")
+        entries.append(dict(artist=artist,title=title,count=len(history),latest=latest,delta=delta,days=days,flags=flags))
+    entries.sort(key=lambda e:(e["artist"].casefold(),e["title"].casefold()))
+    return render_template("music_library.html",entries=entries,demo=demo,positive=positive,burn=burn)
