@@ -208,6 +208,7 @@ function validateForm(){
 
 <label>Περιοχή</label>
 <input name="area" required>
+{% if enriched_profile %}<label>Ταχυδρομικός κώδικας (προαιρετικό)</label><input name="postal_code" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" autocomplete="postal-code"><label>Φύλο (προαιρετικό)</label><select name="gender"><option value="">Επιλογή</option>{% for v in ["Γυναίκα","Άνδρας","Άλλο","Δεν επιθυμώ να απαντήσω"] %}<option>{{ v }}</option>{% endfor %}</select>{% endif %}
 
 <label>Email</label>
 <input type="email" name="email" required>
@@ -215,6 +216,7 @@ function validateForm(){
 <label><input type="checkbox" name="marketing_consent" style="width:auto"> Αποδέχομαι τη χρήση του email μου για προωθητικούς λόγους</label>
 
 <h2>Συνήθειες ακρόασης</h2>
+{% if enriched_profile %}<label>Πόση ώρα ακούς ραδιόφωνο σε μια συνηθισμένη ημέρα; (προαιρετικό)</label><select name="listening_duration"><option value="">Επιλογή</option>{% for v in ["Κάτω από 30 λεπτά","30–60 λεπτά","1–2 ώρες","2–4 ώρες","Πάνω από 4 ώρες"] %}<option>{{ v }}</option>{% endfor %}</select>{% endif %}
 
 <label>Από πού ακούς ραδιόφωνο; Μπορείς να επιλέξεις περισσότερα από ένα.</label>
 <div class="check">
