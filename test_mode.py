@@ -353,3 +353,60 @@ def analytics():
         con.close()
     return render_template("audience_analytics.html", audience=audience,
                            summary=summary, song_count=song_count, view=view, music=music, options=options, selected=selected, period=period)
+
+
+@test_bp.route("/metadata/year", methods=["POST"])
+def metadata_year():
+    if not admin_only():
+        return jsonify(error="Forbidden"), 403
+    import json, re, unicodedata, time
+    from urllib.request import Request, urlopen
+    from urllib.parse import urlencode
+    from datetime import date
+    data = request.get_json(silent=True) or {}
+    artist = str(data.get("artist","")).strip()[:200]
+    title = str(data.get("title","")).strip()[:200]
+    if not artist or not title:
+        return jsonify(year=None,status="missing")
+    def norm(s):
+        return " ".join(re.findall(r"\w+", "".join(ch for ch in unicodedata.normalize("NFKD",s.casefold()) if not unicodedata.combining(ch))))
+    key = norm(artist)+"|"+norm(title)
+    con = connection()
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS test_song_metadata (key TEXT PRIMARY KEY, year INTEGER, source TEXT, mbid TEXT)")
+        con.commit()
+        cached = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
+        if cached and data.get("manual") is None:
+            return jsonify(dict(cached),status="cached")
+        if data.get("manual") is not None:
+            year = data["manual"]
+            if type(year) is not int or not 1900 <= year <= date.today().year:
+                return jsonify(error="Invalid year"),400
+            con.execute("INSERT OR REPLACE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,"manual",None))
+            con.commit()
+            return jsonify(year=year,source="manual",status="saved")
+        def quote(s):
+            return '"' + re.sub(r'[^\w\s]', ' ', s) + '"'
+        query = "recording:"+quote(title)+" AND artist:"+quote(artist)
+        req = Request("https://musicbrainz.org/ws/2/recording?"+urlencode({"query":query,"fmt":"json","limit":25}),headers={"User-Agent":"LoveResearchTest/2.0 (https://github.com/dpsematikas-cmd/love975-online-research)"})
+        try:
+            with urlopen(req,timeout=8) as response:
+                records = json.load(response).get("recordings",[])
+        except Exception:
+            return jsonify(year=None,status="unavailable")
+        candidates = []
+        for rec in records:
+            credit = "".join(a.get("name",a.get("artist",{}).get("name",""))+a.get("joinphrase","") for a in rec.get("artist-credit",[]))
+            first = rec.get("first-release-date","") or ""
+            if norm(rec.get("title","")) == norm(title) and norm(credit) == norm(artist) and first[:4].isdigit() and rec.get("score",0)>=90:
+                year = int(first[:4])
+                if 1900 <= year <= date.today().year:
+                    candidates.append((year,rec["id"]))
+        if not candidates or len({y for y,_ in candidates}) != 1:
+            return jsonify(year=None,status="review")
+        year,mbid = candidates[0]
+        con.execute("INSERT OR REPLACE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,"MusicBrainz",mbid))
+        con.commit()
+        return jsonify(year=year,source="MusicBrainz",mbid=mbid,status="matched")
+    finally:
+        con.close()
