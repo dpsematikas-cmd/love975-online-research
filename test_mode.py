@@ -304,8 +304,27 @@ def analytics():
         for row in rows:
             row["postal_code"] = {"Αθήνα":"10563","Πειραιάς":"18535","Γλυφάδα":"16675","Χαλάνδρι":"15234"}[row["area"]]
             row["listening_duration"] = rng.choice(["Κάτω από 30 λεπτά","30–60 λεπτά","1–2 ώρες","2–4 ώρες","Πάνω από 4 ώρες"])
+        for i,row in enumerate(rows):
+            row["id"] = i
+        all_rows = rows
         rows, options, selected, period = filter_audience_rows(rows)
-        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True, view=view, music=[], options=options, selected=selected, period=period)
+        songs = [("ABBA","Dancing Queen"),("Queen","Radio Ga Ga"),("George Michael","Careless Whisper"),("Madonna","La Isla Bonita"),("a-ha","Take On Me"),("Toto","Africa"),("Roxette","It Must Have Been Love"),("Eurythmics","Sweet Dreams"),("Bon Jovi","Always"),("Bryan Adams","Heaven"),("Celine Dion","Because You Loved Me"),("Whitney Houston","I Will Always Love You"),("Sting","Fields of Gold"),("Dido","Thank You"),("Robbie Williams","Angels"),("Coldplay","Clocks"),("Adele","Someone Like You"),("The Police","Every Breath You Take"),("Phil Collins","Against All Odds"),("Scorpions","Still Loving You"),("Μιχάλης Χατζηγιάννης","Χέρια ψηλά"),("Άννα Βίσση","Δώδεκα"),("Σάκης Ρουβάς","Σ' έχω ερωτευθεί"),("Κώστας Μπίγαλης","Μικρή μου μέλισσα"),("Πυξ Λαξ","Μοναξιά μου όλα"),("Ελευθερία Αρβανιτάκη","Δυνατά"),("Μπλε","Φοβάμαι"),("Δέσποινα Βανδή","Υποφέρω"),("Γιώργος Μαζωνάκης","Το Gucci φόρεμα"),("Μέλισσες","Κρυφά")]
+        counts = current_app.config["TEST_COUNTS_FN"]
+        metrics = current_app.config["TEST_METRICS_FN"]
+        def demo_scores(members):
+            result = []
+            for j,(artist,title) in enumerate(songs):
+                answers = []
+                for member in members:
+                    vote_rng = Random(975000 + j*1000 + member["id"])
+                    affinity = (j*7 % 23) + (8 if (int(member["age"][:2])//10+j)%3 == 0 else 0)
+                    code = vote_rng.choices(["FAV","LIKE","SOSO","BURN","NEG","UNFAM"], weights=[15+affinity,30,18,8+j%9,12,8])[0]
+                    answers.append({"answer_code":code})
+                result.append(dict(TITLE=title,ARTIST=artist,**metrics(counts(answers),len(answers))))
+            return sorted(result,key=lambda s:s["TOTAL_SCORE"],reverse=True)
+        overall = demo_scores(all_rows)
+        music = demo_scores(rows) if view == "cross" else overall
+        return render_template("audience_analytics.html", audience=build_audience(rows), summary=overall[:5], song_count=len(songs), demo=True, view=view, music=music, options=options, selected=selected, period=period)
     con = connection()
     try:
         rows = con.execute("""SELECT id, age, area, favorite_station, gender, postal_code, listening_duration,
