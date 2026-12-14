@@ -377,7 +377,7 @@ def metadata_year():
         con.commit()
         cached = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
         if cached and data.get("manual") is None and (cached["source"] == "manual" or not data.get("review")):
-            return jsonify(dict(cached),status="cached")
+            return jsonify({**dict(cached), "status":"cached"})
         if data.get("manual") is not None:
             year = data["manual"]
             if type(year) is not int or not 1900 <= year <= date.today().year:
@@ -446,6 +446,6 @@ def metadata_year():
         con.execute("INSERT OR IGNORE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,source,mbid))
         con.commit()
         saved = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
-        return jsonify(dict(saved),status="matched")
+        return jsonify({**dict(saved), "status":"matched"})
     finally:
         con.close()
