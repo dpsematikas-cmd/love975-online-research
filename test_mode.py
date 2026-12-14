@@ -449,3 +449,39 @@ def metadata_year():
         return jsonify({**dict(saved), "status":"matched"})
     finally:
         con.close()
+
+
+@test_bp.route("/station-profile", methods=["GET","POST"])
+def station_profile():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import json
+    formats = ["Adult Contemporary","Hot AC","CHR / Top 40","Classic Hits","Rock","Greek Mainstream","Jazz / Soul","Custom"]
+    ages = ["18-24","25-34","35-44","45-54","55-64","65-74","75+"]
+    decades = [str(y)+"s" for y in range(1950,2030,10)]
+    defaults = dict(name="LOVE 97,5", format="Adult Contemporary", ages=["35-44","45-54","55-64"], decades=["1980s","1990s","2000s"], genres="", languages="", categories="", positive="", burn="")
+    con = connection()
+    try:
+        row = con.execute("SELECT value FROM test_settings WHERE key=?",("station_profile_v1",)).fetchone()
+        profile = {**defaults, **json.loads(row["value"])} if row else defaults
+        if not session.get("station_profile_csrf"):
+            session["station_profile_csrf"] = secrets.token_urlsafe(32)
+        error = None
+        if request.method == "POST":
+            if not hmac.compare_digest(request.form.get("csrf",""),session["station_profile_csrf"]):
+                return "Invalid CSRF token",403
+            f = request.form
+            profile = dict(name=f.get("name","").strip()[:100],format=f.get("format",""),ages=[a for a in ages if a in f.getlist("ages")],decades=[d for d in decades if d in f.getlist("decades")],genres=f.get("genres","").strip()[:1000],languages=f.get("languages","").strip()[:500],categories=f.get("categories","").strip()[:2000],positive=f.get("positive","").strip(),burn=f.get("burn","").strip())
+            if not profile["name"] or profile["format"] not in formats:
+                error = "Συμπλήρωσε όνομα και έγκυρο format."
+            for key in ("positive","burn"):
+                value = profile[key]
+                if value and (not value.isascii() or not value.isdigit() or len(value)>3 or int(value)>100):
+                    error = "Τα προαιρετικά όρια πρέπει να είναι 0–100."
+            if not error:
+                con.execute("INSERT OR REPLACE INTO test_settings (key,value) VALUES (?,?)",("station_profile_v1",json.dumps(profile,ensure_ascii=False)))
+                con.commit()
+                return redirect(url_for("test_mode.station_profile",saved=1))
+        return render_template("station_profile.html",profile=profile,formats=formats,ages=ages,decades=decades,error=error,saved=request.args.get("saved")=="1",csrf=session["station_profile_csrf"])
+    finally:
+        con.close()
