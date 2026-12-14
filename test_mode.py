@@ -270,6 +270,14 @@ def export_excel():
 def analytics():
     if not admin_only():
         return redirect(url_for("admin_login"))
+    if request.args.get("demo") == "1":
+        from random import Random
+        from datetime import timedelta
+        rng = Random(975)
+        ages = ["18-24","25-34","35-44","45-54","55-64","65-74","75+"]
+        stations = ["LOVE 97,5","Σταθμός A","Σταθμός B","Σταθμός C"]
+        rows = [dict(age=rng.choice(ages), area=rng.choice(["Αθήνα","Πειραιάς","Γλυφάδα","Χαλάνδρι"]), favorite_station=rng.choice(stations), weekly_stations=" | ".join(rng.sample(stations,2)), listening_places=rng.choice(["Σπίτι","Αυτοκίνητο","Εργασία","Σπίτι | Αυτοκίνητο"]), listening_method=rng.choice(["FM","Internet","FM και Internet"]), listening_times=rng.choice(["Πρωί","Μεσημέρι","Απόγευμα","Βράδυ"]), created_at=(datetime.now()-timedelta(days=rng.randrange(14))).isoformat()) for _ in range(500)]
+        return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True)
     con = connection()
     try:
         audience = build_audience(con.execute("""SELECT age, area, favorite_station,
