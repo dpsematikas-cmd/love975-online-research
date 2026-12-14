@@ -376,7 +376,7 @@ def metadata_year():
         con.execute("CREATE TABLE IF NOT EXISTS test_song_metadata (key TEXT PRIMARY KEY, year INTEGER, source TEXT, mbid TEXT)")
         con.commit()
         cached = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
-        if cached and data.get("manual") is None:
+        if cached and data.get("manual") is None and (cached["source"] == "manual" or not data.get("review")):
             return jsonify(dict(cached),status="cached")
         if data.get("manual") is not None:
             year = data["manual"]
@@ -388,21 +388,33 @@ def metadata_year():
         def quote(s):
             return '"' + re.sub(r'[^\w\s]', ' ', s) + '"'
         query = "recording:"+quote(title)+" AND artist:"+quote(artist)
-        req = Request("https://musicbrainz.org/ws/2/recording?"+urlencode({"query":query,"fmt":"json","limit":25}),headers={"User-Agent":"LoveResearchTest/2.0 (https://github.com/dpsematikas-cmd/love975-online-research)"})
+        req = Request("https://musicbrainz.org/ws/2/recording?"+urlencode({"query":query,"fmt":"json","limit":100}),headers={"User-Agent":"LoveResearchTest/2.0 (https://github.com/dpsematikas-cmd/love975-online-research)"})
         try:
             with urlopen(req,timeout=8) as response:
                 records = json.load(response).get("recordings",[])
         except Exception:
             records = []
         candidates = []
+        alternatives = []
         for rec in records:
+            if rec.get("video") or re.search(r"\b(live|demo|remix|karaoke|acoustic|rehearsal)\b", rec.get("disambiguation",""), re.I):
+                continue
             credit = "".join(a.get("name",a.get("artist",{}).get("name",""))+a.get("joinphrase","") for a in rec.get("artist-credit",[]))
             aliases = [a.get("name","") for a in rec.get("artist-credit",[])]
             first = rec.get("first-release-date","") or ""
             if norm(rec.get("title","")) == norm(title) and (norm(credit) == norm(artist) or norm(artist) in [norm(a) for a in aliases]) and first[:4].isdigit():
                 year = int(first[:4])
                 if 1900 <= year <= date.today().year:
+                    releases = rec.get("releases", [])
+                    official = [rel for rel in releases if rel.get("status") == "Official" and not set(rel.get("release-group",{}).get("secondary-types",[])) & {"Live","Compilation","Remix","DJ-mix"}]
+                    if releases and not official:
+                        continue
                     candidates.append((year,rec["id"]))
+                    for rel in official:
+                        rd = rel.get("date","") or ""
+                        if rd[:4].isdigit() and 1900 <= int(rd[:4]) <= date.today().year:
+                            alternatives.append(dict(year=int(rd[:4]), album=rel.get("title",""), mbid=rec["id"], source="MusicBrainz"))
+                    alternatives.append(dict(year=year,album="",mbid=rec["id"],source="MusicBrainz"))
         apple = []
         if not candidates or len({y for y,_ in candidates}) > 1:
             try:
@@ -417,6 +429,11 @@ def metadata_year():
                             apple.append(year)
             except Exception:
                 pass
+        if data.get("review"):
+            unique = {(a["year"],a["album"]):a for a in alternatives}
+            for y in apple:
+                unique.setdefault((y,"iTunes"),dict(year=y,album="",source="iTunes"))
+            return jsonify(candidates=sorted(unique.values(),key=lambda a:(a["year"],not bool(a["album"])))[:40],status="review")
         if candidates:
             year,mbid = min(candidates)
             source = "MusicBrainz" if len({y for y,_ in candidates}) == 1 else "MusicBrainz (πιθανή αρχική κυκλοφορία)"
