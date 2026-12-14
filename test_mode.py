@@ -283,7 +283,7 @@ def analytics():
     if not admin_only():
         return redirect(url_for("admin_login"))
     view = request.args.get("view", "overview")
-    if view not in ("overview", "audience", "music", "cross", "competition"): view = "overview"
+    if view not in ("overview", "audience", "music", "cross", "competition", "geography"): view = "overview"
     if request.args.get("demo") == "1":
         from random import Random
         from datetime import timedelta
