@@ -59,6 +59,23 @@ def split_song_name(stem):
     parts=re.split(r"\s+[-–—−]\s+",stem.strip(),maxsplit=1)
     return (parts[0].strip(),parts[1].strip()) if len(parts)==2 and all(p.strip() for p in parts) else ("",stem.strip())
 
+def metadata_suggestion(song):
+    import re
+    artist=(song["artist"] or "").strip()
+    title=song["title"].strip()
+    if not artist:
+        a,t=split_song_name(title)
+        if not a:
+            parts=re.split(r"[-–—−]",title)
+            if len(parts)==2 and all(p.strip() for p in parts):
+                a,t=[p.strip() for p in parts]
+        if a: artist,title=a,t
+    aliases={"hall and otes":"Hall & Oates","hall and oates":"Hall & Oates","belinda carlisle":"Belinda Carlisle","kim carnes":"Kim Carnes","a-ha":"A-ha","abba":"ABBA","kiss":"KISS"}
+    artist=aliases.get(artist.casefold(),artist.title() if artist.isupper() and len(artist)>4 else artist)
+    titles={"la luna":"La Luna","bette davis eyes":"Bette Davis Eyes","maneater":"Maneater"}
+    title=titles.get(title.casefold(),title)
+    return dict(artist=artist,title=title) if artist and (artist!=(song["artist"] or "") or title!=song["title"]) else None
+
 def songs_for(con):
     return con.execute("SELECT * FROM test_songs ORDER BY id").fetchall()
 
@@ -90,7 +107,7 @@ def admin():
                 added += 1
             con.commit()
             msg = f"Προστέθηκαν {added} δοκιμαστικά τραγούδια."
-        elif action in ("edit_song","repair_metadata"):
+        elif action in ("edit_song","repair_metadata","approve_metadata"):
             if not hmac.compare_digest(request.form.get("csrf",""),session.get("song_edit_csrf","!")):
                 con.close()
                 return "Forbidden",403
@@ -102,6 +119,15 @@ def admin():
                     msg="Τα στοιχεία ενημερώθηκαν."
                 else:
                     msg="Απαιτείται έγκυρος τίτλος."
+            elif action=="approve_metadata":
+                fixed=0
+                selected=set(request.form.getlist("selected"))
+                for song in songs_for(con):
+                    proposal=metadata_suggestion(song)
+                    if str(song["id"]) in selected and proposal:
+                        con.execute("UPDATE test_songs SET artist=?,title=? WHERE id=?",(proposal["artist"],proposal["title"],song["id"]))
+                        fixed+=1
+                msg=f"Εγκρίθηκαν {fixed} διορθώσεις."
             else:
                 fixed=0
                 for song in songs_for(con):
@@ -140,7 +166,7 @@ def admin():
     summary = summary_for(con)
     con.close()
     return render_template("test_admin.html", songs=songs, participants_count=participants,
-                           summary=summary, message=msg, invite_token=invite_token, song_edit_csrf=session["song_edit_csrf"])
+                           summary=summary, message=msg, invite_token=invite_token, song_edit_csrf=session["song_edit_csrf"], proposals={s["id"]:metadata_suggestion(s) for s in songs})
 
 @test_bp.route("/")
 def survey():
