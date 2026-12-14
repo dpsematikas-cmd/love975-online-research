@@ -60,6 +60,22 @@ def build_audience(rows):
             details[field] = [{"label": label, "count": n} for label,n in counts.most_common(3)]
         profiles.append(dict(age=age, gender=gender, place=place, count=len(members),
                              pct=round(100*len(members)/len(rows),1), details=details))
-    return dict(total=len(rows), cards=cards, profiles=profiles, daily=[
+    competitors = []
+    weekly = [(row, {v.strip() for v in (row["weekly_stations"] or "").split("|") if v.strip()}) for row in rows]
+    stations = sorted({s for row, values in weekly for s in values} | {row["favorite_station"] for row in rows if row["favorite_station"]})
+    base = sum(bool(values) for row, values in weekly)
+    for station in stations:
+        members = [row for row, values in weekly if station in values]
+        ages = []
+        for age in AGE_ORDER:
+            n = sum(row["age"] == age and bool(values) for row, values in weekly)
+            k = sum(row["age"] == age for row in members)
+            if n >= 5:
+                ages.append(dict(label=age, count=k, base=n, pct=round(100*k/n,1)))
+        favorite = sum(row["favorite_station"] == station for row in rows)
+        exclusive = sum(values == {station} for row, values in weekly)
+        competitors.append(dict(station=station, count=len(members), pct=round(100*len(members)/base,1) if base else 0, favorite=favorite, exclusive=exclusive, ages=ages))
+    competitors.sort(key=lambda s:(-s["count"],s["station"]))
+    return dict(total=len(rows), cards=cards, profiles=profiles, competitors=competitors, competitor_base=base, daily=[
         dict(day=d, count=daily[d]) for d in days
     ])
