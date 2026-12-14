@@ -34,6 +34,11 @@ def connection():
         email_normalized TEXT UNIQUE, marketing_consent TEXT, favorite_station TEXT,
         weekly_stations TEXT, listening_places TEXT, listening_method TEXT,
         listening_times TEXT, created_at TEXT)""")
+    con.execute("BEGIN IMMEDIATE")
+    existing = {row[1] for row in con.execute("PRAGMA table_info(test_participants)")}
+    for column in ("gender","postal_code","listening_duration"):
+        if column not in existing:
+            con.execute(f"ALTER TABLE test_participants ADD COLUMN {column} TEXT")
     con.execute("""CREATE TABLE IF NOT EXISTS test_answers (
         participant_id INTEGER, song_id INTEGER, answer_code TEXT, answered_at TEXT,
         PRIMARY KEY (participant_id, song_id))""")
@@ -133,7 +138,7 @@ def survey():
                            radio_stations=RADIO_STATIONS, age_groups=AGE_GROUPS,
                            listening_places=LISTENING_PLACES, listening_methods=LISTENING_METHODS,
                            listening_times=LISTENING_TIMES, check_endpoint="test_mode.check_email",
-                           submit_endpoint="test_mode.submit", audio_endpoint="test_mode.audio")
+                           submit_endpoint="test_mode.submit", audio_endpoint="test_mode.audio", enriched_profile=True)
 
 @test_bp.route("/audio/<path:filename>")
 def audio(filename):
@@ -147,7 +152,7 @@ def audio(filename):
 def fields():
     f = request.form
     return dict(name=f.get("name","").strip(), age=f.get("age","").strip(),
-                area=f.get("area","").strip(), email=f.get("email","").strip(),
+                area=f.get("area","").strip(), gender=f.get("gender","").strip(), postal_code=f.get("postal_code","").replace(" ",""), listening_duration=f.get("listening_duration","").strip(), email=f.get("email","").strip(),
                 email_normalized=normalize(f.get("email")),
                 marketing_consent="YES" if f.get("marketing_consent") == "on" else "NO",
                 favorite_station=f.get("favorite_station","").strip(),
@@ -155,6 +160,11 @@ def fields():
                 listening_method=f.get("listening_method","").strip(), listening_times=f.getlist("listening_times"))
 
 def validate(d):
+    import re
+    if d["postal_code"] and not re.fullmatch(r"[0-9]{5}", d["postal_code"]):
+        return "Ο ταχυδρομικός κώδικας πρέπει να έχει 5 ψηφία."
+    if d["gender"] not in ("","Γυναίκα","Άνδρας","Άλλο","Δεν επιθυμώ να απαντήσω") or d["listening_duration"] not in ("","Κάτω από 30 λεπτά","30–60 λεπτά","1–2 ώρες","2–4 ώρες","Πάνω από 4 ώρες"):
+        return "Μη έγκυρη επιλογή προφίλ."
     if not all([d["name"], d["weekly_stations"], d["age"], d["area"], d["email"], d["favorite_station"], d["listening_places"], d["listening_method"], d["listening_times"]]):
         return "Λείπουν υποχρεωτικά πεδία."
     if d["favorite_station"] in d["weekly_stations"] or ("Κανέναν άλλο" in d["weekly_stations"] and len(d["weekly_stations"]) > 1):
@@ -191,11 +201,11 @@ def submit():
     try:
         cur = con.execute("""INSERT INTO test_participants
             (name,age,area,email,email_normalized,marketing_consent,favorite_station,
-             weekly_stations,listening_places,listening_method,listening_times,created_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+             weekly_stations,listening_places,listening_method,listening_times,created_at,gender,postal_code,listening_duration)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
              (d["name"],d["age"],d["area"],d["email"],d["email_normalized"],
               d["marketing_consent"],d["favorite_station"]," | ".join(d["weekly_stations"]),
-              " | ".join(d["listening_places"]),d["listening_method"]," | ".join(d["listening_times"]),now))
+              " | ".join(d["listening_places"]),d["listening_method"]," | ".join(d["listening_times"]),now,d["gender"] or None,d["postal_code"] or None,d["listening_duration"] or None))
         for song in songs:
             con.execute("INSERT INTO test_answers VALUES (?,?,?,?)",
                         (cur.lastrowid, song["id"], request.form[f"song_{song['id']}"], now))
@@ -291,11 +301,14 @@ def analytics():
         ages = ["18-24","25-34","35-44","45-54","55-64","65-74","75+"]
         stations = ["LOVE 97,5","Σταθμός A","Σταθμός B","Σταθμός C"]
         rows = [dict(age=rng.choice(ages), gender=rng.choice(["Γυναίκα","Άνδρας","Άλλο / δεν επιθυμώ να απαντήσω"]), area=rng.choice(["Αθήνα","Πειραιάς","Γλυφάδα","Χαλάνδρι"]), favorite_station=rng.choice(stations), weekly_stations=" | ".join(rng.sample(stations,2)), listening_places=rng.choice(["Σπίτι","Αυτοκίνητο","Εργασία","Σπίτι | Αυτοκίνητο"]), listening_method=rng.choice(["FM","Internet","FM και Internet"]), listening_times=rng.choice(["Πρωί","Μεσημέρι","Απόγευμα","Βράδυ"]), created_at=(datetime.now()-timedelta(days=rng.randrange(14))).isoformat()) for _ in range(500)]
+        for row in rows:
+            row["postal_code"] = {"Αθήνα":"10563","Πειραιάς":"18535","Γλυφάδα":"16675","Χαλάνδρι":"15234"}[row["area"]]
+            row["listening_duration"] = rng.choice(["Κάτω από 30 λεπτά","30–60 λεπτά","1–2 ώρες","2–4 ώρες","Πάνω από 4 ώρες"])
         rows, options, selected, period = filter_audience_rows(rows)
         return render_template("audience_analytics.html", audience=build_audience(rows), summary=[], song_count=0, demo=True, view=view, music=[], options=options, selected=selected, period=period)
     con = connection()
     try:
-        rows = con.execute("""SELECT id, age, area, favorite_station,
+        rows = con.execute("""SELECT id, age, area, favorite_station, gender, postal_code, listening_duration,
             weekly_stations, listening_places, listening_method, listening_times, created_at
             FROM test_participants""").fetchall()
         rows, options, selected, period = filter_audience_rows(rows)
