@@ -393,20 +393,42 @@ def metadata_year():
             with urlopen(req,timeout=8) as response:
                 records = json.load(response).get("recordings",[])
         except Exception:
-            return jsonify(year=None,status="unavailable")
+            records = []
         candidates = []
         for rec in records:
             credit = "".join(a.get("name",a.get("artist",{}).get("name",""))+a.get("joinphrase","") for a in rec.get("artist-credit",[]))
+            aliases = [a.get("name","") for a in rec.get("artist-credit",[])]
             first = rec.get("first-release-date","") or ""
-            if norm(rec.get("title","")) == norm(title) and norm(credit) == norm(artist) and first[:4].isdigit() and rec.get("score",0)>=90:
+            if norm(rec.get("title","")) == norm(title) and (norm(credit) == norm(artist) or norm(artist) in [norm(a) for a in aliases]) and first[:4].isdigit():
                 year = int(first[:4])
                 if 1900 <= year <= date.today().year:
                     candidates.append((year,rec["id"]))
-        if not candidates or len({y for y,_ in candidates}) != 1:
+        apple = []
+        if not candidates or len({y for y,_ in candidates}) > 1:
+            try:
+                req2 = Request("https://itunes.apple.com/search?"+urlencode({"term":artist+" "+title,"entity":"song","limit":25,"country":"GR"}),headers={"User-Agent":"LoveResearchTest/2.0"})
+                with urlopen(req2,timeout=8) as response:
+                    tracks = json.load(response).get("results",[])
+                for track in tracks:
+                    first = track.get("releaseDate","") or ""
+                    if norm(track.get("trackName","")) == norm(title) and norm(track.get("artistName","")) == norm(artist) and first[:4].isdigit():
+                        year = int(first[:4])
+                        if 1900 <= year <= date.today().year:
+                            apple.append(year)
+            except Exception:
+                pass
+        if candidates:
+            year,mbid = min(candidates)
+            source = "MusicBrainz" if len({y for y,_ in candidates}) == 1 else "MusicBrainz (πιθανή αρχική κυκλοφορία)"
+            if year in apple:
+                source += " + iTunes"
+        elif apple:
+            year,mbid,source = min(apple),None,"iTunes (πιθανή επανέκδοση)"
+        else:
             return jsonify(year=None,status="review")
-        year,mbid = candidates[0]
-        con.execute("INSERT OR REPLACE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,"MusicBrainz",mbid))
+        con.execute("INSERT OR IGNORE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,source,mbid))
         con.commit()
-        return jsonify(year=year,source="MusicBrainz",mbid=mbid,status="matched")
+        saved = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
+        return jsonify(dict(saved),status="matched")
     finally:
         con.close()
