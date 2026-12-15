@@ -56,23 +56,21 @@ def normalize(email):
 
 def split_song_name(stem):
     import re
-    parts=re.split(r"\s+[-–—−]\s+",stem.strip(),maxsplit=1)
-    return (parts[0].strip(),parts[1].strip()) if len(parts)==2 and all(p.strip() for p in parts) else ("",stem.strip())
+    stem=stem.strip()
+    parts=re.split(r"\s+[-–—−]\s+",stem,maxsplit=1)
+    if len(parts)==1:
+        parts=re.split(r"\s*[-–—−]\s*",stem)
+    return (parts[0].strip(),parts[1].strip()) if len(parts)==2 and all(p.strip() for p in parts) else ("",stem)
 
 def metadata_suggestion(song):
-    import re
     artist=(song["artist"] or "").strip()
     title=song["title"].strip()
     if not artist:
         a,t=split_song_name(title)
-        if not a:
-            parts=re.split(r"[-–—−]",title)
-            if len(parts)==2 and all(p.strip() for p in parts):
-                a,t=[p.strip() for p in parts]
         if a: artist,title=a,t
-    aliases={"hall and otes":"Hall & Oates","hall and oates":"Hall & Oates","belinda carlisle":"Belinda Carlisle","kim carnes":"Kim Carnes","a-ha":"A-ha","abba":"ABBA","kiss":"KISS"}
+    aliases={"hall and otes":"Hall & Oates","hall and oates":"Hall & Oates","belinda carlisle":"Belinda Carlisle","belinda carlise":"Belinda Carlisle","kim carnes":"Kim Carnes","a-ha":"A-ha","abba":"ABBA","kiss":"KISS","banarama":"Bananarama","bananarama":"Bananarama","bangles":"The Bangles","the bangles":"The Bangles","berlin":"Berlin"}
     artist=aliases.get(artist.casefold(),artist.title() if artist.isupper() and len(artist)>4 else artist)
-    titles={"la luna":"La Luna","bette davis eyes":"Bette Davis Eyes","maneater":"Maneater"}
+    titles={"la luna":"La Luna","bette davis eyes":"Bette Davis Eyes","maneater":"Maneater","eternal flame":"Eternal Flame","heaven is a place on earth":"Heaven Is a Place on Earth","take my breath away":"Take My Breath Away","total eclipse of the heart":"Total Eclipse of the Heart","venus":"Venus"}
     title=titles.get(title.casefold(),title)
     return dict(artist=artist,title=title) if artist and (artist!=(song["artist"] or "") or title!=song["title"]) else None
 
