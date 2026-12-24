@@ -45,6 +45,20 @@ def connection():
 def admin_only():
     return session.get("admin_logged_in") is True
 
+def invited(conn=None):
+    claimed = session.get("test_mode_invite")
+    if not isinstance(claimed, str):
+        return False
+    own_connection = conn is None
+    if own_connection:
+        conn = connection()
+    try:
+        current = conn.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
+        return hmac.compare_digest(claimed.encode(), current.encode())
+    finally:
+        if own_connection:
+            conn.close()
+
 def normalize(email):
     return (email or "").strip().lower()
 
@@ -86,6 +100,7 @@ def admin():
             con.execute("DELETE FROM test_answers")
             con.execute("DELETE FROM test_participants")
             con.execute("DELETE FROM test_songs")
+            con.execute("UPDATE test_settings SET value=? WHERE key='invite'", (secrets.token_urlsafe(32),))
             con.commit()
             for name in filenames:
                 try: os.remove(os.path.join(TEST_UPLOADS, name))
@@ -112,9 +127,9 @@ def admin():
 def survey():
     con = connection()
     token = con.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
-    if request.args.get("invite") and hmac.compare_digest(request.args["invite"], token):
-        session["test_mode_invited"] = True
-    if not (admin_only() or session.get("test_mode_invited")):
+    if request.args.get("invite") and hmac.compare_digest(request.args["invite"].encode(), token.encode()):
+        session["test_mode_invite"] = token
+    if not (admin_only() or invited(con)):
         con.close()
         return "Απαιτείται σύνδεσμος πρόσκλησης για τη δοκιμή.", 403
     songs = songs_for(con)
@@ -136,6 +151,8 @@ def survey():
 
 @test_bp.route("/audio/<path:filename>")
 def audio(filename):
+    if not (admin_only() or invited()):
+        return "Forbidden", 403
     con = connection()
     exists = con.execute("SELECT 1 FROM test_songs WHERE filename=?", (filename,)).fetchone()
     con.close()
@@ -154,15 +171,14 @@ def fields():
                 listening_method=f.get("listening_method","").strip(), listening_times=f.getlist("listening_times"))
 
 def validate(d):
-    if not all([d["name"], d["weekly_stations"], d["age"], d["area"], d["email"], d["favorite_station"], d["listening_places"], d["listening_method"], d["listening_times"]]):
-        return "Λείπουν υποχρεωτικά πεδία."
-    if d["favorite_station"] in d["weekly_stations"] or ("Κανέναν άλλο" in d["weekly_stations"] and len(d["weekly_stations"]) > 1):
-        return "Το αγαπημένο ραδιόφωνο δεν μπορεί να επιλεγεί και στη δεύτερη ερώτηση."
-    return None
+    return current_app.config["TEST_VALIDATE_FN"](
+        **{key: d[key] for key in ("name", "age", "area", "email", "favorite_station",
+                                  "weekly_stations", "listening_places", "listening_method", "listening_times")}
+    )
 
 @test_bp.route("/check-email", methods=["POST"])
 def check_email():
-    if not (admin_only() or session.get('test_mode_invited')): return 'Forbidden', 403
+    if not (admin_only() or invited()): return 'Forbidden', 403
     d = fields()
     err = validate(d)
     if err: return jsonify(ok=False, error=err), 400
@@ -174,7 +190,7 @@ def check_email():
 
 @test_bp.route("/submit", methods=["POST"])
 def submit():
-    if not (admin_only() or session.get('test_mode_invited')): return 'Forbidden', 403
+    if not (admin_only() or invited()): return 'Forbidden', 403
     d = fields()
     err = validate(d)
     if err: return err, 400

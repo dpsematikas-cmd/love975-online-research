@@ -23,7 +23,10 @@ th{background:#d71920;color:white}
 <body>
 <div class="wrap">
 {% if archive_page %}
-<h1>Αρχείο ερευνών</h1>
+<div style="text-align:center;margin-bottom:20px">
+<img src="{{ url_for('static', filename='love975_logo.jpeg') }}" alt="LOVE 97,5" style="width:170px;border-radius:50%;box-shadow:0 4px 18px #0002">
+<h1 style="margin-top:10px">Αρχείο ερευνών</h1>
+</div>
 <a class="btn secondary" href="{{ url_for('admin') }}">Επιστροφή στην ενεργή έρευνα</a>
 <label for="archiveSearch">Αναζήτηση έρευνας</label>
 <input id="archiveSearch" placeholder="Όνομα ή ημερομηνία">
@@ -31,9 +34,10 @@ th{background:#d71920;color:white}
 <select id="archiveSort"><option value="new">Νεότερες πρώτα</option><option value="old">Παλαιότερες πρώτα</option><option value="count">Περισσότερες συμμετοχές</option></select>
 <div id="archiveList">
 {% for a in archives %}
-<details class="archive-item" data-id="{{ a.id }}" data-count="{{ a.participants_count }}" data-search="{{ a.name or '' }} {{ a.closed_at or '' }}" style="border:1px solid #ddd;border-radius:12px;padding:14px;margin:12px 0">
-<summary style="cursor:pointer"><b>{{ a.name or '-' }}</b> · {{ a.closed_at or '-' }} · {{ a.songs_count }} τραγούδια · {{ a.participants_count }} συμμετοχές</summary>
+<details class="archive-item" data-id="{{ a.id }}" data-count="{{ a.participants_count }}" data-search="{{ a.name or '' }} {{ a.started_at or '' }} {{ a.closed_at or '' }}" style="border:1px solid #ddd;border-radius:12px;padding:14px;margin:12px 0">
+<summary style="cursor:pointer"><b>{{ a.name or '-' }}</b> · Έναρξη: {{ a.started_at|replace("T", " ") if a.started_at else "Μη διαθέσιμη" }} · Λήξη: {{ a.closed_at|replace("T", " ") if a.closed_at else "Μη διαθέσιμη" }} · {{ a.songs_count }} τραγούδια · {{ a.participants_count }} συμμετοχές</summary>
 <a class="btn secondary" href="{{ url_for('export_archive_excel', archive_id=a.id) }}">Λήψη Excel</a>
+{% if not a.survey_id %}<p>Παλαιό αρχείο χωρίς επαληθευμένη σύνδεση με συμμετέχοντες. Το Excel περιέχει τις αποθηκευμένες βαθμολογίες, όχι λίστα συμμετεχόντων άλλης έρευνας.</p>{% endif %}
 <div style="overflow-x:auto"><table><tr><th>Τίτλος</th><th>Καλλιτέχνης</th><th>N</th><th>Positive</th><th>Fav</th><th>Like</th><th>So&So</th><th>Burn</th><th>Negative</th><th>Unfam</th><th>Total</th></tr>
 {% for r in a.results %}<tr><td>{{ r.title }}</td><td>{{ r.artist }}</td><td>{{ r.n }}</td><td>{{ r.positive }}%</td><td>{{ r.fav }}%</td><td>{{ r.like_score }}%</td><td>{{ r.soso }}%</td><td>{{ r.burn }}%</td><td>{{ r.negative }}%</td><td>{{ r.unfamiliarity }}%</td><td>{{ r.total_score }}%</td></tr>{% endfor %}
 </table></div></details>

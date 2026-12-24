@@ -16,6 +16,6 @@ body{font-family:Arial,sans-serif;background:#f4f4f4;color:#222;margin:0;padding
 </table></div>
 <h2>Radio Summary — TEST</h2><div class="scroll"><table><tr><th>#</th><th>Title</th><th>Artist</th><th>N</th><th>POSITIVE</th><th>FAV</th><th>LIKE</th><th>SO&SO</th><th>BURN</th><th>NEGATIVE</th><th>UNFAM</th><th>TOTAL</th></tr>
 {% for r in summary %}<tr><td>{{ loop.index }}</td><td>{{ r.TITLE }}</td><td>{{ r.ARTIST }}</td><td>{{ r.N }}</td><td>{{ r.POSITIVE }}%</td><td>{{ r.FAV }}%</td><td>{{ r.LIKE }}%</td><td>{{ r["SO&SO"] }}%</td><td>{{ r.BURN }}%</td><td>{{ r.NEGATIVE }}%</td><td>{{ r.UNFAMILIARITY }}%</td><td><b>{{ r.TOTAL_SCORE }}%</b></td></tr>{% endfor %}
-</table></div><h2>Νέα δοκιμή</h2><form method="post" onsubmit="return confirm('Θα διαγραφούν ΜΟΝΟ οι δοκιμαστικές ψήφοι και τα δοκιμαστικά τραγούδια. Συνέχεια;')">
+</table></div><h2>Νέα δοκιμή</h2><form method="post" onsubmit="return confirm('Θα διαγραφούν ΜΟΝΟ οι δοκιμαστικές ψήφοι και τα δοκιμαστικά τραγούδια και θα δημιουργηθεί νέα πρόσκληση. Συνέχεια;')">
 <input type="hidden" name="action" value="reset"><button class="secondary">Μηδενισμός TEST MODE</button></form>
 </main></body></html>

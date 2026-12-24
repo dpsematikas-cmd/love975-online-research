@@ -77,6 +77,15 @@ function updateWeeklyStations(){
   });
 }
 
+function weeklyStationChanged(selected){
+  if (!selected.checked) return;
+  document.querySelectorAll('.weekly-station').forEach(cb => {
+    if (selected !== cb && (selected.value === "Κανέναν άλλο" || cb.value === "Κανέναν άλλο")) {
+      cb.checked = false;
+    }
+  });
+}
+
 async function startMusicTest(){
   const required = ["name","age","area","email","favorite_station","listening_method"];
   for(const name of required){
@@ -250,9 +259,9 @@ function validateForm(){
 
 <label>Ποιους άλλους σταθμούς άκουσες έστω μία φορά την τελευταία εβδομάδα;</label>
 <div class="check">
-<label><input class="weekly-station" type="checkbox" name="weekly_stations" value="Κανέναν άλλο" onchange="if(this.checked) document.querySelectorAll('.weekly-station').forEach(c=>{if(c!==this)c.checked=false})"> Κανέναν άλλο</label>
+<label><input class="weekly-station" type="checkbox" name="weekly_stations" value="Κανέναν άλλο" onchange="weeklyStationChanged(this)" style="width:auto"> Κανέναν άλλο</label>
 {% for station in radio_stations %}
-<label><input onchange="if(this.checked) document.querySelector('input[value=\"Κανέναν άλλο\"]').checked=false" class="weekly-station" type="checkbox" name="weekly_stations" value="{{ station }}" style="width:auto"> {{ station }}</label>
+<label><input onchange="weeklyStationChanged(this)" class="weekly-station" type="checkbox" name="weekly_stations" value="{{ station }}" style="width:auto"> {{ station }}</label>
 {% endfor %}
 </div>
 
