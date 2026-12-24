@@ -1,0 +1,17 @@
+<form method="get" action="{{ url_for('test_mode.song_history') }}" class="year-filters" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0">
+<input type="hidden" name="view" value="{{ filter_view }}">
+{% if demo %}<input type="hidden" name="demo" value="1">{% endif %}
+<label style="display:grid;gap:5px">Έτος κυκλοφορίας
+<select name="year" style="padding:10px;border:1px solid #ccc;border-radius:8px;font:inherit">
+<option value="">Όλα</option>
+<option value="unknown" {% if year_filter.year == "unknown" %}selected{% endif %}>Χωρίς έτος</option>
+{% for y in year_filter.years %}<option value="{{ y }}" {% if year_filter.year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+</select></label>
+<label style="display:grid;gap:5px">Από έτος<input name="year_from" type="number" min="1900" max="{{ year_filter.max_year }}" step="1" value="{{ year_filter.year_from or '' }}" placeholder="π.χ. 1985" style="width:118px"></label>
+<label style="display:grid;gap:5px">Έως έτος<input name="year_to" type="number" min="1900" max="{{ year_filter.max_year }}" step="1" value="{{ year_filter.year_to or '' }}" placeholder="π.χ. 1995" style="width:118px"></label>
+<label style="display:grid;gap:5px">Δεκαετία<select name="decade" style="padding:10px;border:1px solid #ccc;border-radius:8px;font:inherit">
+<option value="">Όλες</option>{% for d in year_filter.decades %}<option value="{{ d }}" {% if year_filter.decade == d %}selected{% endif %}>{{ d }}s</option>{% endfor %}</select></label>
+<button type="submit" style="background:#bd1425;color:white;border:0;border-radius:8px;padding:11px 15px;cursor:pointer;font:inherit">Αναζήτηση</button>
+<a href="{{ url_for('test_mode.song_history',view=filter_view,demo=1 if demo else 0) }}">Καθαρισμός φίλτρων</a>
+</form>
+{% if year_filter.error %}<p role="alert">{{ year_filter.error }}</p>{% endif %}
