@@ -581,18 +581,27 @@ def song_history():
         else:
             snapshots = [dict(id=s["id"],label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
         library = {}
+        years = {}
         for snap in snapshots:
             for s in snap["results"]:
                 key = (s["ARTIST"] or "",s["TITLE"])
                 library.setdefault(key,[]).append(dict(label=snap["label"],date=snap["created_at"][:10],score=s))
+                if valid_year(s.get("YEAR")):
+                    years[key] = s["YEAR"]
         if not demo:
             for s in songs_for(con):
-                library.setdefault((s["artist"] or "",s["title"]),[])
-        if request.args.get("view") in ("library","powergold"):
-            return render_music_library(con, library, demo)
-        title,artist = request.args.get("title"),request.args.get("artist","")
+                key = (s["artist"] or "",s["title"])
+                library.setdefault(key,[])
+                if valid_year(s["year"]):
+                    years[key] = s["year"]
+        view = request.args.get("view","songs" if request.args.get("title") else "researches")
+        year_filter = library_year_filter(years)
+        filtered = {key:history for key,history in library.items() if year_matches(years.get(key),year_filter)}
+        if view in ("library","powergold"):
+            return render_music_library(con, filtered if view=="library" else library, demo, years, year_filter)
+        title,artist = request.args.get("title",""),request.args.get("artist","")
         selected = library.get((artist,title),[]) if title else []
-        return render_template("song_history.html",demo=demo,library=sorted(library.items()),selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"],snapshots=snapshots,archive_view=request.args.get("view","songs" if title else "researches"))
+        return render_template("song_history.html",demo=demo,library=sorted(filtered.items()),years=years,year_filter=year_filter,selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"],snapshots=snapshots,archive_view=view)
     finally:
         con.close()
 
@@ -626,7 +635,41 @@ def history_export(snapshot_id):
         con.close()
 
 
-def render_music_library(con, library, demo):
+def library_year_filter(years):
+    """Filter the known recording year, not the date of the research snapshot."""
+    values = {k: request.args.get(k,"").strip() for k in ("year","year_from","year_to","decade")}
+    error = None
+    for k in ("year","year_from","year_to"):
+        if k == "year" and values[k] == "unknown":
+            continue
+        try:
+            values[k] = parse_year(values[k])
+        except ValueError:
+            error = "Μη έγκυρο έτος."
+            values[k] = None
+    decades = sorted({year//10*10 for year in years.values() if valid_year(year)})
+    decade = values["decade"]
+    if decade and (not decade.isascii() or not decade.isdigit() or int(decade) not in decades):
+        error = "Μη έγκυρη δεκαετία."
+        decade = ""
+    if values["year_from"] and values["year_to"] and values["year_from"] > values["year_to"]:
+        error = "Το αρχικό έτος πρέπει να είναι πριν ή ίσο με το τελικό."
+    if values["year"] == "unknown" and (values["year_from"] or values["year_to"] or decade):
+        error = "Το φίλτρο χωρίς έτος δεν συνδυάζεται με εύρος ή δεκαετία."
+    return {**values,"decade":int(decade) if decade else None,"decades":decades,"years":sorted(set(years.values())),"max_year":date.today().year,"error":error}
+
+def year_matches(year, filters):
+    if filters["error"]:
+        return False
+    if filters["year"] == "unknown":
+        return year is None
+    if not any(filters[k] for k in ("year","year_from","year_to","decade")):
+        return True
+    if not valid_year(year):
+        return False
+    return (not filters["year"] or year == filters["year"]) and (not filters["year_from"] or year >= filters["year_from"]) and (not filters["year_to"] or year <= filters["year_to"]) and (not filters["decade"] or year//10*10 == filters["decade"])
+
+def render_music_library(con, library, demo, years, year_filter):
     import json
     from datetime import date
     row = con.execute("SELECT value FROM test_settings WHERE key=?",("station_profile_v1",)).fetchone()
@@ -647,11 +690,11 @@ def render_music_library(con, library, demo):
         if delta is not None and delta<0: flags.append("falling")
         if latest and burn is not None and latest["score"]["BURN"]>burn: flags.append("burn")
         if latest and positive is not None and latest["score"]["POSITIVE"]<positive: flags.append("low")
-        entries.append(dict(artist=artist,title=title,count=len(history),latest=latest,delta=delta,days=days,flags=flags))
+        entries.append(dict(artist=artist,title=title,year=years.get((artist,title)),count=len(history),latest=latest,delta=delta,days=days,flags=flags))
     entries.sort(key=lambda e:(e["artist"].casefold(),e["title"].casefold()))
     if request.args.get("view") == "powergold":
         return render_template("powergold_intelligence.html",entries=entries,demo=demo,positive=positive,burn=burn,profile=profile)
-    return render_template("music_library.html",entries=entries,demo=demo,positive=positive,burn=burn)
+    return render_template("music_library.html",entries=entries,demo=demo,positive=positive,burn=burn,year_filter=year_filter)
 
 
 @test_bp.route("/research-import",methods=["GET","POST"])
