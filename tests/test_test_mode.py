@@ -83,6 +83,49 @@ class TestModeIntegration(unittest.TestCase):
         self.assertEqual(con.execute("SELECT COUNT(*) FROM test_library_catalog").fetchone()[0],1)
         con.close()
 
+    def test_historical_archive_import(self):
+        import json
+        from historical_import import FIELDS
+        from test_mode import connection
+        score={f:50 for f in FIELDS}
+        score.update(TITLE="Historical track",ARTIST="Example artist",N=100)
+        raw=json.dumps({"format":"love-research-archive-v1","researches":[
+            {"id":"test-history-01","label":"Historical test","date":"2026-10","source":"fictional.xlsx","results":[score]}
+        ]}).encode()
+        endpoint="/test-mode/historical-import"
+        self.assertEqual(self.client.get(endpoint).status_code,302)
+        self.admin_login()
+        self.assertEqual(self.client.get(endpoint).status_code,200)
+        with self.client.session_transaction() as sess:
+            csrf=sess["historical_import_csrf"]
+        con=connection()
+        before=[con.execute("SELECT COUNT(*) FROM "+t).fetchone()[0] for t in ("test_songs","test_participants","test_answers")]
+        con.close()
+        def preview():
+            r=self.client.post(endpoint,data={"csrf":csrf,"action":"preview","bundle":(io.BytesIO(raw),"history.json")},content_type="multipart/form-data")
+            self.assertEqual(r.status_code,200)
+            self.assertIn(b"Historical test",r.data)
+            con=connection()
+            token=con.execute("SELECT token FROM test_history_import_drafts WHERE owner=?",(csrf,)).fetchone()[0]
+            con.close()
+            return token
+        token=preview()
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_history_snapshots WHERE import_key='test-history-01'").fetchone()[0],0)
+        con.close()
+        self.assertEqual(self.client.post(endpoint,data={"csrf":csrf,"action":"confirm","token":token}).status_code,200)
+        token=preview()
+        self.assertEqual(self.client.post(endpoint,data={"csrf":csrf,"action":"confirm","token":token}).status_code,200)
+        con=connection()
+        rows=con.execute("SELECT * FROM test_history_snapshots WHERE import_key='test-history-01'").fetchall()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["research_date"],"2026-10")
+        self.assertEqual(json.loads(rows[0]["results"])[0],score)
+        self.assertEqual(before,[con.execute("SELECT COUNT(*) FROM "+t).fetchone()[0] for t in ("test_songs","test_participants","test_answers")])
+        con.close()
+        self.assertIn(b"Historical test",self.client.get("/test-mode/song-history?view=researches").data)
+        self.assertIn(b"Historical track",self.client.get("/test-mode/song-history?view=library").data)
+
     def test_isolated_vote_and_export(self):
         from test_mode import connection, TEST_DB, TEST_UPLOADS
         from app import DB_PATH
