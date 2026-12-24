@@ -2,6 +2,7 @@
 from flask import session, redirect, url_for, Flask, render_template, render_template_string, request, send_from_directory, send_file, redirect, url_for, jsonify
 from werkzeug.utils import secure_filename
 import os, sqlite3, pandas as pd, json
+import re, secrets, hmac
 from datetime import datetime
 from io import BytesIO
 from functools import wraps
@@ -16,7 +17,7 @@ DB_PATH = os.path.join(DATA_DIR, "music_research.db")
 ALLOWED_EXTENSIONS = {"mp3", "wav", "m4a", "ogg", "aac"}
 
 app = Flask(__name__)
-app.secret_key = 'LOVE975_SECRET_KEY_2026'
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -43,8 +44,27 @@ RADIO_STATIONS = [
 
 AGE_GROUPS = ["15-24", "25-34", "35-44", "45-54", "55-64", "65-74"]
 LISTENING_PLACES = ["Σπίτι", "Αυτοκίνητο", "Δουλειά"]
-LISTENING_METHODS = ["Από internet", "Από κανονικό ραδιόφωνο"]
+LISTENING_METHODS = ["Από internet", "Από κανονικό ραδιόφωνο", "Και τα δύο (Internet & FM)"]
 LISTENING_TIMES = ["Πρωί", "Μεσημέρι", "Απόγευμα", "Βράδυ"]
+
+def validate_survey_fields(name, age, area, email, favorite_station, weekly_stations,
+                           listening_places, listening_method, listening_times):
+    if not all((name, age, area, email, favorite_station, weekly_stations,
+                listening_places, listening_method, listening_times)):
+        return "Λείπουν υποχρεωτικά πεδία."
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", email):
+        return "Συμπλήρωσε ένα έγκυρο email."
+    if (age not in AGE_GROUPS or favorite_station not in RADIO_STATIONS
+            or listening_method not in LISTENING_METHODS
+            or not set(listening_places) <= set(LISTENING_PLACES)
+            or not set(listening_times) <= set(LISTENING_TIMES)
+            or not set(weekly_stations) <= set(RADIO_STATIONS + ["Κανέναν άλλο"])):
+        return "Μη έγκυρη επιλογή στο ερωτηματολόγιο."
+    if favorite_station in weekly_stations:
+        return "Το αγαπημένο ραδιόφωνο δεν μπορεί να επιλεγεί και στη δεύτερη ερώτηση."
+    if "Κανέναν άλλο" in weekly_stations and len(set(weekly_stations)) > 1:
+        return "Η επιλογή «Κανέναν άλλο» δεν συνδυάζεται με άλλους σταθμούς."
+    return None
 
 def db():
     conn = sqlite3.connect(DB_PATH)
@@ -327,6 +347,7 @@ def check_email():
         return "Δεν υπάρχει ενεργή έρευνα.", 400
 
     survey_id = active["id"]
+    name = request.form.get("name", "").strip()
     age = request.form.get("age", "").strip()
     area = request.form.get("area", "").strip()
     email = request.form.get("email", "").strip()
@@ -337,13 +358,11 @@ def check_email():
     listening_method = request.form.get("listening_method", "").strip()
     listening_times = request.form.getlist("listening_times")
 
-    if not age or not area or not email or not favorite_station or not listening_places or not listening_method or not listening_times:
+    error = validate_survey_fields(name, age, area, email, favorite_station, weekly_stations,
+                                   listening_places, listening_method, listening_times)
+    if error:
         conn.close()
-        return jsonify({"ok": False, "error": "Λείπουν υποχρεωτικά πεδία."}), 400
-
-    if favorite_station in weekly_stations:
-        conn.close()
-        return jsonify({"ok": False, "error": "Το αγαπημένο ραδιόφωνο δεν μπορεί να επιλεγεί και στη δεύτερη ερώτηση."}), 400
+        return jsonify({"ok": False, "error": error}), 400
 
     if email_has_voted(conn, survey_id, email_normalized):
         conn.close()
@@ -379,16 +398,14 @@ def submit():
     listening_method = request.form.get("listening_method", "").strip()
     listening_times = request.form.getlist("listening_times")
 
-    if not age or not area or not email or not favorite_station or not listening_places or not listening_method or not listening_times:
+    error = validate_survey_fields(name, age, area, email, favorite_station, weekly_stations,
+                                   listening_places, listening_method, listening_times)
+    if error:
         conn.close()
-        return "Λείπουν υποχρεωτικά πεδία.", 400
-
-    if favorite_station in weekly_stations:
-        conn.close()
-        return "Το αγαπημένο ραδιόφωνο δεν μπορεί να επιλεγεί και στη δεύτερη ερώτηση.", 400
+        return error, 400
 
     for song in songs:
-        if not request.form.get(f"song_{song['id']}"):
+        if request.form.get(f"song_{song['id']}") not in {code for code, _ in RATING_OPTIONS}:
             conn.close()
             return "Πρέπει να απαντήσεις σε κάθε τραγούδι.", 400
 
@@ -503,8 +520,8 @@ def get_archives(conn):
 
 
 
-ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "Dimitris1971#"
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
 def login_required(f):
     @wraps(f)
@@ -522,7 +539,10 @@ def admin_login():
         username = request.form.get("username", "")
         password = request.form.get("password", "")
 
-        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        if (ADMIN_PASSWORD and os.environ.get("SECRET_KEY")
+                and hmac.compare_digest(username.encode(), ADMIN_USERNAME.encode())
+                and hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode())):
+            session.clear()
             session["admin_logged_in"] = True
             return redirect(url_for("admin"))
         else:
@@ -729,12 +749,10 @@ def admin():
                 conn.execute("DELETE FROM song_answers WHERE survey_id=?", (survey_id,))
                 conn.execute("DELETE FROM survey_votes WHERE survey_id=?", (survey_id,))
                 conn.execute("DELETE FROM participants WHERE survey_id=?", (survey_id,))
+                conn.commit()
+                message = "Καθαρίστηκαν τα αποτελέσματα της τρέχουσας έρευνας."
             else:
-                conn.execute("DELETE FROM song_answers")
-                conn.execute("DELETE FROM survey_votes")
-                conn.execute("DELETE FROM participants")
-            conn.commit()
-            message = "Καθαρίστηκαν τα αποτελέσματα της τρέχουσας έρευνας."
+                message = "Δεν υπάρχει ενεργή έρευνα. Το ιστορικό δεν τροποποιήθηκε."
 
     active_survey = get_active_survey(conn)
     if active_survey:
@@ -767,6 +785,24 @@ def admin():
         active_survey=active_survey,
         max_songs=30
     )
+
+@app.route("/admin/archives")
+@login_required
+def admin_archives():
+    conn = db()
+    try:
+        archives = [dict(a) for a in conn.execute("""
+            SELECT a.*, CASE WHEN s.name IN ('Legacy survey (pre-migration)', 'Current survey (migrated)')
+                THEN NULL ELSE s.created_at END AS started_at
+            FROM survey_archives a LEFT JOIN surveys s ON s.id=a.survey_id
+            ORDER BY a.id DESC
+        """).fetchall()]
+        for a in archives:
+            a["results"] = conn.execute("SELECT * FROM survey_archive_results WHERE archive_id=? ORDER BY total_score DESC", (a["id"],)).fetchall()
+        return render_template("admin.html", archive_page=True, archives=archives)
+    finally:
+        conn.close()
+
 
 @app.route("/uploads/<filename>")
 def uploaded_file(filename):
@@ -866,6 +902,7 @@ def build_age_group_summary(conn, survey_id):
 
 
 @app.route("/export_excel")
+@login_required
 def export_excel():
     init_db()
     conn = db()
@@ -946,6 +983,7 @@ def export_excel():
 
 
 @app.route("/export_archive_excel/<int:archive_id>")
+@login_required
 def export_archive_excel(archive_id):
     init_db()
     conn = db()
@@ -994,8 +1032,10 @@ def export_archive_excel(archive_id):
             (survey_id,),
         ).fetchall()
     else:
-        participants = conn.execute("SELECT * FROM participants ORDER BY id").fetchall()
-    participants_df = pd.DataFrame([dict(r) for r in participants])
+        # Legacy archive has no reliable link to participants. Never export another survey's data.
+        participants = []
+    participants_df = (pd.DataFrame([dict(r) for r in participants]) if survey_id else
+                       pd.DataFrame({"NOTE": ["Δεν υπάρχει επαληθευμένη σύνδεση συμμετεχόντων με την παλιά έρευνα."]}))
     conn.close()
 
     output = BytesIO()
@@ -1023,6 +1063,20 @@ def export_archive_excel(archive_id):
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
 
+
+app.config.update(
+    TEST_RATING_OPTIONS=RATING_OPTIONS,
+    TEST_RADIO_STATIONS=RADIO_STATIONS,
+    TEST_AGE_GROUPS=AGE_GROUPS,
+    TEST_LISTENING_PLACES=LISTENING_PLACES,
+    TEST_LISTENING_METHODS=LISTENING_METHODS,
+    TEST_LISTENING_TIMES=LISTENING_TIMES,
+    TEST_COUNTS_FN=counts_for_rows,
+    TEST_METRICS_FN=metrics_from_counts,
+    TEST_VALIDATE_FN=validate_survey_fields,
+)
+from test_mode import test_bp
+app.register_blueprint(test_bp)
 
 if __name__ == "__main__":
     init_db()

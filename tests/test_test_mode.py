@@ -1,0 +1,170 @@
+"""Run locally: python -m unittest discover -s tests -v
+No production server, production database, or Railway access is required.
+"""
+import io
+import os
+import tempfile
+import unittest
+
+class TestModeIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="love975-testmode-")
+        os.environ["DATA_DIR"] = cls.tmp.name
+        os.environ["SECRET_KEY"] = "isolated-test-key"
+        os.environ["ADMIN_PASSWORD"] = "isolated-test-password"
+        os.environ["ADMIN_USERNAME"] = "admin"
+        import app
+        cls.app = app.app
+        cls.app.config.update(TESTING=True)
+        cls.client = cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.client = self.app.test_client()
+
+    def admin_login(self):
+        response = self.client.post("/admin-login", data={
+            "username":"admin","password":"isolated-test-password"
+        })
+        self.assertEqual(response.status_code,302)
+        with self.client.session_transaction() as sess:
+            self.assertTrue(sess["admin_logged_in"])
+
+    def test_isolated_vote_and_export(self):
+        from test_mode import connection, TEST_DB, TEST_UPLOADS
+        from app import DB_PATH
+        self.assertNotEqual(TEST_DB, DB_PATH)
+        from pathlib import Path
+        live_before = Path(DB_PATH).read_bytes()
+        self.assertNotEqual(TEST_UPLOADS, os.path.join(os.environ["DATA_DIR"], "uploads"))
+        self.admin_login()
+        response = self.client.post("/test-mode/admin", data={
+            "action":"upload",
+            "songs":(io.BytesIO(b"ID3demo"),"Demo Artist - Demo Song.mp3"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 200)
+        con = connection()
+        song = con.execute("SELECT * FROM test_songs").fetchone()
+        token = con.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
+        self.assertIsNotNone(song)
+        con.close()
+        with self.client.session_transaction() as sess:
+            sess.pop("admin_logged_in", None)
+        self.assertEqual(self.client.get("/test-mode/").status_code,403)
+        audio_url = "/test-mode/audio/" + song["filename"]
+        self.assertEqual(self.client.get(audio_url).status_code,403)
+        self.assertEqual(self.client.get("/test-mode/export-excel").status_code,302)
+        self.assertEqual(self.client.get("/test-mode/?invite="+token).status_code,200)
+        audio = self.client.get(audio_url)
+        self.assertEqual(audio.status_code,200)
+        audio.close()
+        data = {
+            "name":"Test", "age":"35-44", "area":"Athens", "email":"test@example.com",
+            "favorite_station":"LOVE RADIO 97.5", "weekly_stations":"Κανέναν άλλο", "listening_places":"Σπίτι",
+            "listening_method":"Και τα δύο (Internet & FM)", "listening_times":"Πρωί",
+            f"song_{song['id']}":"LIKE",
+        }
+        for field in ("name", "age", "area", "email", "favorite_station", "weekly_stations",
+                      "listening_places", "listening_method", "listening_times"):
+            incomplete = dict(data)
+            del incomplete[field]
+            self.assertEqual(self.client.post("/test-mode/check-email",data=incomplete).status_code,400,field)
+            self.assertEqual(self.client.post("/test-mode/submit",data=incomplete).status_code,400,field)
+        self.assertEqual(self.client.post("/test-mode/submit",data={**data,"email":"invalid"}).status_code,400)
+        self.assertEqual(self.client.post("/test-mode/submit",data={**data,"weekly_stations":["Κανέναν άλλο","HIT 88.9"]}).status_code,400)
+        self.assertEqual(self.client.post("/test-mode/submit",data={**data,"weekly_stations":"LOVE RADIO 97.5"}).status_code,400)
+        self.assertEqual(self.client.post("/test-mode/submit",data={**data,f"song_{song['id']}":"INVALID"}).status_code,400)
+        self.assertTrue(self.client.post("/test-mode/check-email",data=data).json["ok"])
+        self.assertEqual(self.client.post("/test-mode/submit",data=data).status_code,200)
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_participants").fetchone()[0],1)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_answers").fetchone()[0],1)
+        con.close()
+        duplicate = {**data, "email":" TEST@EXAMPLE.COM "}
+        self.assertEqual(self.client.post("/test-mode/submit",data=duplicate).status_code,200)
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_participants").fetchone()[0],1)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_answers").fetchone()[0],1)
+        self.assertEqual(con.execute("SELECT listening_method FROM test_participants").fetchone()[0],"Και τα δύο (Internet & FM)")
+        con.close()
+        self.admin_login()
+        excel=self.client.get("/test-mode/export-excel")
+        self.assertEqual(excel.status_code,200)
+        from openpyxl import load_workbook
+        workbook = load_workbook(io.BytesIO(excel.data))
+        self.assertEqual(set(workbook.sheetnames), {"Radio Summary","Age Group Summary","Raw Song Answers","Participants"})
+        self.assertEqual(workbook["Participants"].max_row,2)
+        self.assertEqual(workbook["Raw Song Answers"].max_row,2)
+        workbook.close()
+        self.assertEqual(self.client.post("/test-mode/admin",data={"action":"reset"}).status_code,200)
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_participants").fetchone()[0],0)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_songs").fetchone()[0],0)
+        con.close()
+        with self.client.session_transaction() as sess:
+            sess.pop("admin_logged_in", None)
+        self.assertEqual(self.client.get("/test-mode/?invite="+token).status_code,403)
+        self.assertEqual(self.client.post("/test-mode/submit",data=data).status_code,403)
+        self.assertEqual(live_before, Path(DB_PATH).read_bytes())
+
+    def test_live_archive_and_validation(self):
+        from app import db
+        from openpyxl import load_workbook
+        self.assertEqual(self.client.get("/export_excel").status_code,302)
+        self.assertEqual(self.client.get("/admin/archives").status_code,302)
+        self.admin_login()
+        # A synthetic active survey in the isolated temporary DB; never production audio.
+        response = self.client.post("/admin",data={"action":"upload_songs",
+            "songs":(io.BytesIO(b"ID3fixture"),"Synthetic - Track.mp3")},
+            content_type="multipart/form-data")
+        self.assertEqual(response.status_code,200)
+        with db() as con:
+            song = con.execute("SELECT id,survey_id FROM songs").fetchone()
+            survey_id = song["survey_id"]
+            song_id = song["id"]
+        data={"name":"Synthetic", "age":"45-54", "area":"Athens", "email":"synthetic@example.com",
+              "favorite_station":"LOVE RADIO 97.5", "weekly_stations":"Κανέναν άλλο",
+              "listening_places":"Σπίτι", "listening_method":"Και τα δύο (Internet & FM)",
+              "listening_times":"Πρωί", f"song_{song_id}":"FAV"}
+        for field in ("name","weekly_stations"):
+            incomplete = dict(data)
+            del incomplete[field]
+            self.assertEqual(self.client.post("/check-email",data=incomplete).status_code,400)
+            self.assertEqual(self.client.post("/submit",data=incomplete).status_code,400)
+        self.assertEqual(self.client.post("/submit",data={**data,f"song_{song_id}":"INVALID"}).status_code,400)
+        self.assertEqual(self.client.post("/submit",data=data).status_code,200)
+        self.assertEqual(self.client.post("/submit",data={**data,"email":"SYNTHETIC@example.com"}).status_code,200)
+        with db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM participants WHERE survey_id=?",(survey_id,)).fetchone()[0],1)
+        self.assertEqual(self.client.get("/export_excel").status_code,200)
+        self.assertEqual(self.client.post("/admin",data={"action":"close_survey","archive_name":"Synthetic survey"}).status_code,200)
+        with db() as con:
+            archive = con.execute("SELECT id FROM survey_archives WHERE survey_id=?",(survey_id,)).fetchone()
+            archive_id = archive["id"]
+            legacy_id = con.execute("INSERT INTO survey_archives(name,participants_count,songs_count) VALUES ('Unlinked',1,0)").lastrowid
+        archive_page=self.client.get("/admin/archives")
+        self.assertEqual(archive_page.status_code,200)
+        self.assertIn(b"love975_logo.jpeg",archive_page.data)
+        self.assertIn(b"Synthetic survey",archive_page.data)
+        for aid, expected_rows in ((archive_id,2),(legacy_id,2)):
+            response=self.client.get(f"/export_archive_excel/{aid}")
+            self.assertEqual(response.status_code,200)
+            book=load_workbook(io.BytesIO(response.data))
+            self.assertEqual(book["Participants"].max_row,expected_rows)
+            values=list(book["Participants"].values)
+            if aid==legacy_id:
+                self.assertEqual(values[0][0],"NOTE")
+                self.assertNotIn("synthetic@example.com",str(values))
+            else:
+                self.assertIn("synthetic@example.com",str(values))
+            book.close()
+        self.assertEqual(self.client.post("/admin",data={"action":"clear_results"}).status_code,200)
+        with db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM participants WHERE survey_id=?",(survey_id,)).fetchone()[0],1)
+
+if __name__=="__main__":
+    unittest.main()
