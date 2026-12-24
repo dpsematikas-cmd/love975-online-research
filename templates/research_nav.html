@@ -16,8 +16,9 @@
     {% endfor %}
     <label>Μουσικός προγραμματισμός</label>
     <a class="{{ 'active' if ep == 'test_mode.song_history' and v == 'library' else '' }}" href="{{ url_for('test_mode.song_history',view='library',demo=demo_flag) }}">Music Library Intelligence</a>
-    <a class="{{ 'active' if ep == 'test_mode.song_history' and v == 'powergold' else '' }}" href="{{ url_for('test_mode.song_history',view='powergold',demo=demo_flag) }}">Powergold Intelligence</a>
+    <a class="{{ 'active' if ep == 'test_mode.song_history' and v == 'powergold' else '' }}" href="{{ url_for('test_mode.song_history',view='powergold',demo=demo_flag) }}">Music Scheduling Intelligence</a>
     <label>Εργαλεία</label>
+    <a class="{{ 'active' if ep == 'test_mode.library_import' else '' }}" href="{{ url_for('test_mode.library_import') }}">Εισαγωγή μουσικής βιβλιοθήκης</a>
     <a class="{{ 'active' if ep == 'test_mode.research_import' else '' }}" href="{{ url_for('test_mode.research_import') }}">Εισαγωγή παλαιών ερευνών</a>
     <a {% if ep == 'test_mode.admin' %}data-tab="settings"{% endif %} class="{{ 'active' if ep == 'test_mode.station_profile' else '' }}" href="{{ url_for('test_mode.station_profile') }}">Station Profile & Settings</a>
   </nav>
