@@ -34,6 +34,55 @@ class TestModeIntegration(unittest.TestCase):
         with self.client.session_transaction() as sess:
             self.assertTrue(sess["admin_logged_in"])
 
+    def test_catalog_import(self):
+        from test_mode import connection
+        from library_import import read_library
+        from openpyxl import Workbook
+        wb=Workbook()
+        wb.active.append(["Title","Artist","Year"])
+        wb.active.append(["Spreadsheet track","Example","2001"])
+        buffer=io.BytesIO()
+        wb.save(buffer)
+        self.assertEqual(read_library(buffer.getvalue(),"xlsx")["rows"][0],["Spreadsheet track","Example","2001"])
+        self.assertEqual(self.client.get("/test-mode/library-import").status_code,302)
+        self.admin_login()
+        self.assertEqual(self.client.get("/test-mode/library-import").status_code,200)
+        with self.client.session_transaction() as sess:
+            csrf=sess["library_import_csrf"]
+        raw=b"Category;Title;Artist;Year;Plays\nGOLD;Catalog Track;Catalog Artist;1988;7\nGOLD;Catalog Track;Catalog Artist;1988;7\nHOT;;Missing;1989;2\n"
+        def upload():
+            p=self.client.post("/test-mode/library-import",data={"csrf":csrf,"action":"upload","library":(io.BytesIO(raw),"catalog.csv")},content_type="multipart/form-data")
+            self.assertEqual(p.status_code,200)
+            con=connection()
+            token=con.execute("SELECT token FROM test_library_import_drafts WHERE owner=?",(csrf,)).fetchone()[0]
+            con.close()
+            return token
+        token=upload()
+        self.client.post("/test-mode/library-import",data={"csrf":csrf,"action":"confirm","token":token})
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_library_catalog").fetchone()[0],0)
+        con.close()
+        mapped={"csrf":csrf,"action":"preview","token":token,"map_artist":"2","map_title":"1","map_year":"3","map_plays":"4","map_category":"0","profile_name":"Catalog test"}
+        p=self.client.post("/test-mode/library-import",data=mapped)
+        self.assertEqual(p.status_code,200)
+        self.assertIn(b"Catalog Track",p.data)
+        self.assertEqual(self.client.post("/test-mode/library-import",data={"csrf":csrf,"action":"confirm","token":token}).status_code,302)
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_library_catalog").fetchone()[0],1)
+        self.assertEqual(con.execute("SELECT year FROM test_library_catalog").fetchone()[0],1988)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_library_import_profiles").fetchone()[0],1)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_answers").fetchone()[0],0)
+        con.close()
+        self.assertIn(b"Catalog Track",self.client.get("/test-mode/song-history?view=library&year=1988").data)
+        self.assertNotIn(b"Catalog Track",self.client.get("/test-mode/song-history?view=library&year=1990").data)
+        self.assertIn(b"Catalog Track",self.client.get("/test-mode/song-history?view=powergold").data)
+        token=upload()
+        self.client.post("/test-mode/library-import",data={**mapped,"token":token})
+        self.assertEqual(self.client.post("/test-mode/library-import",data={"csrf":csrf,"action":"confirm","token":token}).status_code,302)
+        con=connection()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM test_library_catalog").fetchone()[0],1)
+        con.close()
+
     def test_isolated_vote_and_export(self):
         from test_mode import connection, TEST_DB, TEST_UPLOADS
         from app import DB_PATH
