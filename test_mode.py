@@ -547,9 +547,8 @@ def song_history():
     demo = request.args.get("demo") == "1"
     con = connection()
     try:
-        con.execute("""CREATE TABLE IF NOT EXISTS test_history_snapshots (
-            id INTEGER PRIMARY KEY, label TEXT NOT NULL, created_at TEXT NOT NULL,
-            results TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE)""")
+        from historical_import import ensure_history
+        ensure_history(con)
         con.commit()
         if not session.get("history_csrf"):
             session["history_csrf"] = secrets.token_urlsafe(32)
@@ -580,14 +579,14 @@ def song_history():
                     results.append(dict(ARTIST=artist,TITLE=title,N=n,POSITIVE=[69,72,75,73,78][i]-j*3,BURN=[7,8,12,11,9][i]+j,TOTAL_SCORE=[52,55,57,56,60][i]-j*2))
                 snapshots.append(dict(label="Demo "+month,created_at=month,results=results))
         else:
-            snapshots = [dict(id=s["id"],label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
+            snapshots = [dict(id=s["id"],label=s["label"],created_at=s["created_at"],research_date=s["research_date"],source_file=s["source_file"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY COALESCE(research_date, substr(created_at,1,10)), id")]
         library = {}
         years = {}
         catalog = {}
         for snap in snapshots:
             for s in snap["results"]:
                 key = (s["ARTIST"] or "",s["TITLE"])
-                library.setdefault(key,[]).append(dict(label=snap["label"],date=snap["created_at"][:10],score=s))
+                library.setdefault(key,[]).append(dict(label=snap["label"],date=snap.get("research_date") or snap["created_at"][:10],score=s))
                 if valid_year(s.get("YEAR")):
                     years[key] = s["YEAR"]
         if not demo:
@@ -638,7 +637,7 @@ def history_export(snapshot_id):
         out = BytesIO()
         with pd.ExcelWriter(out, engine="openpyxl") as writer:
             pd.DataFrame(results).to_excel(writer,index=False,sheet_name="Archived Summary")
-            pd.DataFrame([{"Research":row["label"],"Saved at":row["created_at"],"Note":"Aggregated snapshot only; no individual participant data."}]).to_excel(writer,index=False,sheet_name="Research")
+            pd.DataFrame([{"Research":row["label"],"Saved at":row["created_at"],"Research date":row["research_date"] if "research_date" in row.keys() else None,"Source file":row["source_file"] if "source_file" in row.keys() else None,"Note":"Aggregated snapshot only; no individual participant data."}]).to_excel(writer,index=False,sheet_name="Research")
             for ws in writer.book.worksheets:
                 ws.freeze_panes = "A2"
                 for cells in ws.columns:
@@ -700,7 +699,7 @@ def render_music_library(con, library, demo, years, year_filter, catalog):
         latest = history[-1] if history else None
         previous = history[-2] if len(history)>1 else None
         delta = round(latest["score"]["POSITIVE"]-previous["score"]["POSITIVE"],2) if previous else None
-        days = (date.today()-date.fromisoformat(latest["date"])).days if latest else None
+        days = (date.today()-date.fromisoformat(latest["date"])).days if latest and len(latest["date"])==10 else None
         flags = []
         if not latest: flags.append("untested")
         if delta is not None and delta>0: flags.append("rising")
@@ -846,3 +845,52 @@ def library_import_template():
     out=io.StringIO()
     csv.writer(out).writerow(["Artist","Title","Year","Song ID","Category","Plays","Genre","Language","BPM","Duration","Last Played"])
     return send_file(BytesIO(out.getvalue().encode("utf-8-sig")),as_attachment=True,download_name="music_library_template.csv",mimetype="text/csv")
+
+@test_bp.route("/historical-import",methods=["GET","POST"])
+def historical_import():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import json,time
+    from historical_import import ensure_history,parse_bundle,classify,MAX_BYTES
+    csrf=session.setdefault("historical_import_csrf",secrets.token_urlsafe(32))
+    con=connection()
+    preview=error=message=None
+    token=""
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        ensure_history(con)
+        con.commit()
+        now=int(time.time())
+        if request.method=="POST":
+            if not hmac.compare_digest(request.form.get("csrf",""),csrf):
+                return "Forbidden",403
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.execute("DELETE FROM test_history_import_drafts WHERE expires<?",(now,))
+                action=request.form.get("action")
+                if action=="preview":
+                    f=request.files.get("bundle")
+                    if not f or not f.filename.lower().endswith(".json"):
+                        raise ValueError("Επίλεξε αρχείο JSON ιστορικού.")
+                    records=parse_bundle(f.stream.read(MAX_BYTES+1))
+                    preview=classify(con,records)
+                    token=secrets.token_urlsafe(32)
+                    con.execute("DELETE FROM test_history_import_drafts WHERE owner=?",(csrf,))
+                    con.execute("INSERT INTO test_history_import_drafts VALUES (?,?,?,?)",(token,csrf,now+1800,json.dumps(records,ensure_ascii=False)))
+                elif action=="confirm":
+                    draft=con.execute("SELECT data FROM test_history_import_drafts WHERE token=? AND owner=? AND expires>=?",(request.form.get("token",""),csrf,now)).fetchone()
+                    if not draft:
+                        raise ValueError("Η προεπισκόπηση έληξε. Ανέβασε ξανά το αρχείο.")
+                    results=classify(con,json.loads(draft["data"]),save=True)
+                    counts={status:sum(r["status"]==status for r in results) for status in ("new","duplicate","conflict")}
+                    message=f"Εισαγωγή: {counts['new']} νέες, {counts['duplicate']} ήδη αποθηκευμένες, {counts['conflict']} συγκρούσεις (δεν αντικαταστάθηκαν)."
+                    con.execute("DELETE FROM test_history_import_drafts WHERE owner=?",(csrf,))
+                else:
+                    return "Invalid action",400
+                con.commit()
+            except (ValueError,TypeError,KeyError):
+                con.rollback()
+                error="Μη έγκυρο αρχείο ή ληγμένη προεπισκόπηση. Δεν έγινε εισαγωγή."
+        return render_template("historical_import.html",csrf=csrf,token=token,preview=preview,error=error,message=message)
+    finally:
+        con.close()
