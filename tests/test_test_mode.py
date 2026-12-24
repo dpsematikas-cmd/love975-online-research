@@ -128,6 +128,11 @@ class TestModeIntegration(unittest.TestCase):
         history=self.client.get("/test-mode/song-history?view=songs")
         self.assertEqual(history.status_code,200)
         self.assertIn(b"Demo Song",history.data)
+        for view in ("library","songs"):
+            for query,found in (("year=1991",True),("year=1987",False),("year_from=1990&year_to=1999",True),("decade=1990",True),("year=unknown",False),("year_from=2000&year_to=1990",False)):
+                filtered=self.client.get(f"/test-mode/song-history?view={view}&{query}")
+                self.assertEqual(filtered.status_code,200)
+                self.assertEqual(b"Demo Song" in filtered.data,found,(view,query))
         archived_excel=self.client.get(f"/test-mode/history-export/{snapshot}")
         self.assertEqual(archived_excel.status_code,200)
         book=load_workbook(io.BytesIO(archived_excel.data))
@@ -140,6 +145,9 @@ class TestModeIntegration(unittest.TestCase):
         self.assertEqual(con.execute("SELECT COUNT(*) FROM test_songs").fetchone()[0],0)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM test_history_snapshots WHERE id=?",(snapshot,)).fetchone()[0],1)
         con.close()
+        # The archived release year remains searchable after resetting the current test.
+        self.assertIn(b"Demo Song",self.client.get("/test-mode/song-history?view=library&year=1991").data)
+        self.assertNotIn(b"Demo Song",self.client.get("/test-mode/song-history?view=library&year=1987").data)
         with self.client.session_transaction() as sess:
             sess.pop("admin_logged_in", None)
         self.assertEqual(self.client.get("/test-mode/?invite="+token).status_code,403)
