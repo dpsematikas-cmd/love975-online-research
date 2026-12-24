@@ -45,13 +45,24 @@ class TestModeIntegration(unittest.TestCase):
         response = self.client.post("/test-mode/admin", data={
             "action":"upload",
             "songs":(io.BytesIO(b"ID3demo"),"Demo Artist - Demo Song.mp3"),
+            "years":"1987",
         }, content_type="multipart/form-data")
         self.assertEqual(response.status_code, 200)
         con = connection()
         song = con.execute("SELECT * FROM test_songs").fetchone()
         token = con.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
         self.assertIsNotNone(song)
+        self.assertEqual(song["year"],1987)
         con.close()
+        with self.client.session_transaction() as sess:
+            csrf=sess["song_edit_csrf"]
+        changed={"action":"edit_song","csrf":csrf,"song_id":song["id"],"artist":"Demo Artist","title":"Demo Song"}
+        self.assertEqual(self.client.post("/test-mode/admin",data={**changed,"year":"9999"}).status_code,400)
+        self.assertEqual(self.client.post("/test-mode/admin",data={**changed,"year":"1991"}).status_code,200)
+        page=self.client.get("/test-mode/analytics?view=music")
+        self.assertIn(b'data-decade="1990"',page.data)
+        self.assertNotIn("Αυτόματη εύρεση χρονολογιών".encode(),page.data)
+        self.assertEqual(self.client.post("/test-mode/metadata/year",json={"title":"Demo Song","artist":"Demo Artist"}).status_code,404)
         with self.client.session_transaction() as sess:
             sess.pop("admin_logged_in", None)
         self.assertEqual(self.client.get("/test-mode/").status_code,403)
@@ -97,6 +108,9 @@ class TestModeIntegration(unittest.TestCase):
         from openpyxl import load_workbook
         workbook = load_workbook(io.BytesIO(excel.data))
         self.assertEqual(set(workbook.sheetnames), {"Radio Summary","Age Group Summary","Raw Song Answers","Participants"})
+        headers = [cell.value for cell in workbook["Radio Summary"][1]]
+        self.assertEqual(workbook["Radio Summary"].cell(2,headers.index("YEAR")+1).value,1991)
+        self.assertEqual(workbook["Radio Summary"].cell(2,headers.index("DECADE")+1).value,"1990s")
         self.assertEqual(workbook["Participants"].max_row,2)
         self.assertEqual(workbook["Raw Song Answers"].max_row,2)
         workbook.close()
