@@ -487,10 +487,11 @@ def station_profile():
     if not admin_only():
         return redirect(url_for("admin_login"))
     import json
+    schedulers = ["Δεν ορίστηκε","Powergold","MusicMaster","GSelector","RCS Selector","Jazler","Άλλο","Χωρίς πρόγραμμα"]
     formats = ["Adult Contemporary","Hot AC","CHR / Top 40","Classic Hits","Rock","Greek Mainstream","Jazz / Soul","Custom"]
     ages = ["18-24","25-34","35-44","45-54","55-64","65-74","75+"]
     decades = [str(y)+"s" for y in range(1950,2030,10)]
-    defaults = dict(name="LOVE 97,5", format="Adult Contemporary", ages=["35-44","45-54","55-64"], decades=["1980s","1990s","2000s"], genres="", languages="", categories="", positive="", burn="")
+    defaults = dict(name="LOVE 97,5", scheduler="Δεν ορίστηκε", format="Adult Contemporary", ages=["35-44","45-54","55-64"], decades=["1980s","1990s","2000s"], genres="", languages="", categories="", positive="", burn="")
     con = connection()
     try:
         row = con.execute("SELECT value FROM test_settings WHERE key=?",("station_profile_v1",)).fetchone()
@@ -502,8 +503,8 @@ def station_profile():
             if not hmac.compare_digest(request.form.get("csrf",""),session["station_profile_csrf"]):
                 return "Invalid CSRF token",403
             f = request.form
-            profile = dict(name=f.get("name","").strip()[:100],format=f.get("format",""),ages=[a for a in ages if a in f.getlist("ages")],decades=[d for d in decades if d in f.getlist("decades")],genres=f.get("genres","").strip()[:1000],languages=f.get("languages","").strip()[:500],categories=f.get("categories","").strip()[:2000],positive=f.get("positive","").strip(),burn=f.get("burn","").strip())
-            if not profile["name"] or profile["format"] not in formats:
+            profile = dict(name=f.get("name","").strip()[:100],scheduler=f.get("scheduler","Δεν ορίστηκε"),format=f.get("format",""),ages=[a for a in ages if a in f.getlist("ages")],decades=[d for d in decades if d in f.getlist("decades")],genres=f.get("genres","").strip()[:1000],languages=f.get("languages","").strip()[:500],categories=f.get("categories","").strip()[:2000],positive=f.get("positive","").strip(),burn=f.get("burn","").strip())
+            if not profile["name"] or profile["format"] not in formats or profile["scheduler"] not in schedulers:
                 error = "Συμπλήρωσε όνομα και έγκυρο format."
             for key in ("positive","burn"):
                 value = profile[key]
@@ -513,7 +514,7 @@ def station_profile():
                 con.execute("INSERT OR REPLACE INTO test_settings (key,value) VALUES (?,?)",("station_profile_v1",json.dumps(profile,ensure_ascii=False)))
                 con.commit()
                 return redirect(url_for("test_mode.station_profile",saved=1))
-        return render_template("station_profile.html",profile=profile,formats=formats,ages=ages,decades=decades,error=error,saved=request.args.get("saved")=="1",csrf=session["station_profile_csrf"])
+        return render_template("station_profile.html",profile=profile,formats=formats,schedulers=schedulers,ages=ages,decades=decades,error=error,saved=request.args.get("saved")=="1",csrf=session["station_profile_csrf"])
     finally:
         con.close()
 
@@ -582,6 +583,7 @@ def song_history():
             snapshots = [dict(id=s["id"],label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
         library = {}
         years = {}
+        catalog = {}
         for snap in snapshots:
             for s in snap["results"]:
                 key = (s["ARTIST"] or "",s["TITLE"])
@@ -594,11 +596,26 @@ def song_history():
                 library.setdefault(key,[])
                 if valid_year(s["year"]):
                     years[key] = s["year"]
+        if not demo:
+            from library_import import key as catalog_key
+            ensure_catalog(con)
+            known = {}
+            for k in library:
+                known.setdefault(catalog_key(*k),[]).append(k)
+            for imported in con.execute("SELECT * FROM test_library_catalog"):
+                k = (imported["artist"],imported["title"])
+                matches = known.get((imported["artist_key"],imported["title_key"]),[])
+                if k not in library and len(matches)==1:
+                    k=matches[0]
+                library.setdefault(k,[])
+                catalog[k]=json.loads(imported["metadata"])
+                if k not in years and valid_year(imported["year"]):
+                    years[k]=imported["year"]
         view = request.args.get("view","songs" if request.args.get("title") else "researches")
         year_filter = library_year_filter(years)
         filtered = {key:history for key,history in library.items() if year_matches(years.get(key),year_filter)}
         if view in ("library","powergold"):
-            return render_music_library(con, filtered if view=="library" else library, demo, years, year_filter)
+            return render_music_library(con, filtered if view=="library" else library, demo, years, year_filter, catalog)
         title,artist = request.args.get("title",""),request.args.get("artist","")
         selected = library.get((artist,title),[]) if title else []
         return render_template("song_history.html",demo=demo,library=sorted(filtered.items()),years=years,year_filter=year_filter,selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"],snapshots=snapshots,archive_view=view)
@@ -669,7 +686,7 @@ def year_matches(year, filters):
         return False
     return (not filters["year"] or year == filters["year"]) and (not filters["year_from"] or year >= filters["year_from"]) and (not filters["year_to"] or year <= filters["year_to"]) and (not filters["decade"] or year//10*10 == filters["decade"])
 
-def render_music_library(con, library, demo, years, year_filter):
+def render_music_library(con, library, demo, years, year_filter, catalog):
     import json
     from datetime import date
     row = con.execute("SELECT value FROM test_settings WHERE key=?",("station_profile_v1",)).fetchone()
@@ -690,7 +707,7 @@ def render_music_library(con, library, demo, years, year_filter):
         if delta is not None and delta<0: flags.append("falling")
         if latest and burn is not None and latest["score"]["BURN"]>burn: flags.append("burn")
         if latest and positive is not None and latest["score"]["POSITIVE"]<positive: flags.append("low")
-        entries.append(dict(artist=artist,title=title,year=years.get((artist,title)),count=len(history),latest=latest,delta=delta,days=days,flags=flags))
+        entries.append(dict(artist=artist,title=title,year=years.get((artist,title)),metadata=catalog.get((artist,title),{}),count=len(history),latest=latest,delta=delta,days=days,flags=flags))
     entries.sort(key=lambda e:(e["artist"].casefold(),e["title"].casefold()))
     if request.args.get("view") == "powergold":
         return render_template("powergold_intelligence.html",entries=entries,demo=demo,positive=positive,burn=burn,profile=profile)
@@ -716,3 +733,116 @@ def research_import():
         except Exception:
             error="Δεν ήταν δυνατή η ανάγνωση. Ελέγξτε το XLSX, το φύλλο και τις γραμμές επικεφαλίδων (όριο 8 MB / 300 στήλες)."
     return render_template("research_import.html",result=result,error=error,csrf=session["import_csrf"])
+
+
+def ensure_catalog(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS test_library_catalog (
+        artist_key TEXT NOT NULL, title_key TEXT NOT NULL, artist TEXT NOT NULL, title TEXT NOT NULL,
+        year INTEGER, metadata TEXT NOT NULL, imported_at TEXT NOT NULL, PRIMARY KEY (artist_key,title_key))""")
+    con.execute("""CREATE TABLE IF NOT EXISTS test_library_import_drafts (
+        token TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL, data TEXT NOT NULL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS test_library_import_profiles (
+        name TEXT PRIMARY KEY, headings TEXT NOT NULL, mapping TEXT NOT NULL)""")
+    con.commit()
+
+
+@test_bp.route("/library-import",methods=["GET","POST"])
+def library_import():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import json, time
+    from library_import import FIELDS, MAX_BYTES, read_library, suggested, map_rows, key
+    owner=session.setdefault("library_import_csrf",secrets.token_urlsafe(32))
+    con=connection()
+    error=message=None
+    data=mapping=preview=None
+    token=""
+    try:
+        ensure_catalog(con)
+        now=int(time.time())
+        if request.method=="POST":
+            if not hmac.compare_digest(request.form.get("csrf",""),owner):
+                return "Forbidden",403
+            con.execute("DELETE FROM test_library_import_drafts WHERE expires < ?",(now,))
+            con.commit()
+            action=request.form.get("action")
+            try:
+                if action=="upload":
+                    f=request.files.get("library")
+                    if not f or "." not in f.filename:
+                        raise ValueError("Επίλεξε αρχείο.")
+                    data=read_library(f.stream.read(MAX_BYTES+1),f.filename.rsplit(".",1)[-1].lower(),request.form.get("sheet","").strip(),int(request.form.get("header",1)))
+                    mapping=suggested(data["headings"])
+                    selected=request.form.get("profile","")
+                    profile=con.execute("SELECT * FROM test_library_import_profiles WHERE name=?",(selected,)).fetchone() if selected else None
+                    if profile and json.loads(profile["headings"])==data["headings"]:
+                        mapping=json.loads(profile["mapping"])
+                    elif selected:
+                        message="Οι επικεφαλίδες άλλαξαν. Έλεγξε ξανά την αντιστοίχιση."
+                    token=secrets.token_urlsafe(32)
+                    payload=json.dumps({"data":data,"mapping":mapping},ensure_ascii=False)
+                    if len(payload.encode())>MAX_BYTES*2:
+                        raise ValueError("Πολύ μεγάλο αρχείο μετά την ανάλυση.")
+                    con.execute("DELETE FROM test_library_import_drafts WHERE owner=?",(owner,))
+                    con.execute("INSERT INTO test_library_import_drafts VALUES (?,?,?,?)",(token,owner,now+1800,payload))
+                    con.commit()
+                elif action in ("preview","confirm"):
+                    token=request.form.get("token","")
+                    draft=con.execute("SELECT data FROM test_library_import_drafts WHERE token=? AND owner=? AND expires>=?",(token,owner,now)).fetchone()
+                    if not draft:
+                        raise ValueError("Η προεπισκόπηση έληξε. Ανέβασε ξανά το αρχείο.")
+                    payload=json.loads(draft["data"])
+                    data=payload["data"]
+                    if action=="preview":
+                        mapping={f:int(request.form["map_"+f]) if request.form.get("map_"+f,"") else None for f in FIELDS}
+                        rows,invalid=map_rows(data,mapping)
+                        name=request.form.get("profile_name","").strip()[:100]
+                        payload.update(mapping=mapping,confirmed_preview=True,profile_name=name)
+                        con.execute("UPDATE test_library_import_drafts SET data=? WHERE token=?",(json.dumps(payload,ensure_ascii=False),token))
+                        con.commit()
+                    else:
+                        if not payload.get("confirmed_preview"):
+                            raise ValueError("Πρέπει πρώτα να γίνει προεπισκόπηση.")
+                        mapping=payload["mapping"]
+                        rows,invalid=map_rows(data,mapping)
+                        name=payload.get("profile_name","")
+                    # Classify using only the isolated catalog. Existing metadata is not overwritten.
+                    existing={(r[0],r[1]) for r in con.execute("SELECT artist_key,title_key FROM test_library_catalog")}
+                    new=[r for r in rows if key(r["artist"],r["title"]) not in existing]
+                    if action=="preview":
+                        preview=dict(new=len(new),existing=len(rows)-len(new),invalid=len(invalid),issues=invalid[:15],sample=rows[:10],profile_name=name)
+                    else:
+                        con.execute("BEGIN IMMEDIATE")
+                        added=0
+                        for r in new:
+                            k=key(r["artist"],r["title"])
+                            cursor=con.execute("INSERT OR IGNORE INTO test_library_catalog VALUES (?,?,?,?,?,?,?)",(*k,r["artist"],r["title"],r["year"],json.dumps(r,ensure_ascii=False),datetime.now().isoformat()))
+                            added+=cursor.rowcount
+                        if name:
+                            con.execute("INSERT OR REPLACE INTO test_library_import_profiles VALUES (?,?,?)",(name,json.dumps(data["headings"],ensure_ascii=False),json.dumps(mapping)))
+                        con.execute("DELETE FROM test_library_import_drafts WHERE token=? AND owner=?",(token,owner))
+                        con.commit()
+                        return redirect(url_for("test_mode.library_import",added=added,skipped=len(rows)-added,invalid=len(invalid)))
+                else:
+                    return "Invalid action",400
+            except ValueError as exc:
+                con.rollback();error=str(exc)
+            except Exception:
+                con.rollback();error="Δεν ήταν δυνατή η ανάγνωση ή η εισαγωγή. Έλεγξε τη μορφή αρχείου."
+        profiles=[r[0] for r in con.execute("SELECT name FROM test_library_import_profiles ORDER BY name")]
+        count=con.execute("SELECT COUNT(*) FROM test_library_catalog").fetchone()[0]
+        if request.args.get("added","").isdigit():
+            message=f"Εισαγωγή: {request.args['added']} νέα τραγούδια, {request.args.get('skipped','0')} υπάρχοντα, {request.args.get('invalid','0')} γραμμές προς έλεγχο."
+        return render_template("library_import.html",csrf=owner,data=data,mapping=mapping or {},preview=preview,token=token,error=error,message=message,profiles=profiles,count=count,fields=FIELDS)
+    finally:
+        con.close()
+
+
+@test_bp.route("/library-import/template")
+def library_import_template():
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import csv,io
+    out=io.StringIO()
+    csv.writer(out).writerow(["Artist","Title","Year","Song ID","Category","Plays","Genre","Language","BPM","Duration","Last Played"])
+    return send_file(BytesIO(out.getvalue().encode("utf-8-sig")),as_attachment=True,download_name="music_library_template.csv",mimetype="text/csv")
