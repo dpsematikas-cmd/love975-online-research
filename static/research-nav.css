@@ -1,0 +1,15 @@
+body.research-shell{margin:0;padding:0;background:#f3f5f8;display:block}
+body.research-shell .layout{display:block;min-height:100vh}
+.research-shell .research-nav{box-sizing:border-box;position:fixed;inset:0 auto 0 0;width:245px;height:100dvh;background:#20232d;color:#fff;padding:22px 14px;overflow:auto;z-index:20}
+.research-shell .research-nav .research-brand{display:block;text-decoration:none;padding:0 10px 12px;color:#fff;background:none}
+.research-shell .research-brand img{display:block;width:60px;height:60px;border-radius:50%;object-fit:contain}
+.research-shell .research-brand strong{display:block;font-size:19px;margin:10px 0 3px;color:#fff}
+.research-shell .research-brand small{display:block;margin:0;color:#b9c3d2;font-size:11px}
+.research-shell .research-nav nav{display:block;margin:0}
+.research-shell .research-nav nav label{display:block;text-transform:uppercase;letter-spacing:.7px;font-size:10px;color:#b9c3d2;margin:16px 8px 5px}
+.research-shell .research-nav nav a{display:block;text-decoration:none;white-space:normal;color:#e5e7eb;padding:10px 12px;border-radius:7px;margin:3px 0;line-height:1.35;font-size:14px}
+.research-shell .research-nav nav a.active,.research-shell .research-nav nav a:hover{background:#bd1425;color:white}
+.research-shell main,.research-shell .layout main{box-sizing:border-box;margin:0 0 0 245px;padding:26px 30px;max-width:none;width:calc(100% - 245px);min-width:0}
+.research-shell .archive-tabs,.research-shell .research-actions{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.research-shell .archive-tabs a,.research-shell .research-actions a{display:inline-block;background:#bd1425;color:#fff;padding:10px 14px;border-radius:8px;text-decoration:none}
+@media(max-width:850px){.research-shell .research-nav{position:relative;inset:auto;width:100%;height:auto;padding:12px}.research-shell .research-nav .research-brand{display:flex;align-items:center;gap:10px;padding:0 4px 8px}.research-shell .research-brand img{width:44px;height:44px}.research-shell .research-brand strong{font-size:16px;margin:0}.research-shell .research-nav nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;align-items:center}.research-shell .research-nav nav label{display:none}.research-shell .research-nav nav a{flex:none;white-space:nowrap;margin:0}.research-shell main,.research-shell .layout main{margin:0;width:100%;padding:16px}}

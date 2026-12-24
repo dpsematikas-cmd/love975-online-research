@@ -1,0 +1,24 @@
+{% set ep = request.endpoint %}
+{% set v = request.args.get('view', 'overview') %}
+{% set demo_flag = 1 if demo|default(false) else 0 %}
+<aside class="research-nav">
+  <a class="research-brand" href="{{ url_for('test_mode.analytics') }}"><img src="{{ url_for('static',filename='love975_logo.jpeg') }}" alt="LOVE 97,5"><strong>LOVE Research 2.0</strong><small>TEST MODE</small></a>
+  <nav aria-label="Κεντρικό μενού">
+    <a class="{{ 'active' if ep == 'test_mode.analytics' and v == 'overview' else '' }}" href="{{ url_for('test_mode.analytics',demo=demo_flag) }}">Dashboard</a>
+    <label>Διαχείριση ερευνών</label>
+    {% for key, label in [('survey','Διαχείριση έρευνας'),('songs','Διαχείριση τραγουδιών'),('invite','Προσκλήσεις ακροατών')] %}
+    <a {% if ep == 'test_mode.admin' %}data-tab="{{ key }}"{% endif %} href="{{ url_for('test_mode.admin',_anchor=key) }}">{{ label }}</a>
+    {% endfor %}
+    <a class="{{ 'active' if ep == 'test_mode.song_history' and v not in ('library','powergold') else '' }}" href="{{ url_for('test_mode.song_history',view='researches',demo=demo_flag) }}">Αρχείο ερευνών & Song History</a>
+    <label>Αναλύσεις</label>
+    {% for key,label in [('audience','Audience Research'),('music','Music Research & Excel'),('cross','Cross Analysis'),('competition','Competitive Analysis'),('geography','Γεωγραφική ανάλυση')] %}
+    <a class="{{ 'active' if ep == 'test_mode.analytics' and v == key else '' }}" href="{{ url_for('test_mode.analytics',view=key,demo=demo_flag) }}">{{ label }}</a>
+    {% endfor %}
+    <label>Μουσικός προγραμματισμός</label>
+    <a class="{{ 'active' if ep == 'test_mode.song_history' and v == 'library' else '' }}" href="{{ url_for('test_mode.song_history',view='library',demo=demo_flag) }}">Music Library Intelligence</a>
+    <a class="{{ 'active' if ep == 'test_mode.song_history' and v == 'powergold' else '' }}" href="{{ url_for('test_mode.song_history',view='powergold',demo=demo_flag) }}">Powergold Intelligence</a>
+    <label>Εργαλεία</label>
+    <a class="{{ 'active' if ep == 'test_mode.research_import' else '' }}" href="{{ url_for('test_mode.research_import') }}">Εισαγωγή παλαιών ερευνών</a>
+    <a {% if ep == 'test_mode.admin' %}data-tab="settings"{% endif %} class="{{ 'active' if ep == 'test_mode.station_profile' else '' }}" href="{{ url_for('test_mode.station_profile') }}">Station Profile & Settings</a>
+  </nav>
+</aside>

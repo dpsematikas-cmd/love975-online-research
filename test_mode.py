@@ -51,6 +51,20 @@ def connection():
 def admin_only():
     return session.get("admin_logged_in") is True
 
+def invited(conn=None):
+    claimed = session.get("test_mode_invite")
+    if not isinstance(claimed, str):
+        return False
+    own_connection = conn is None
+    if own_connection:
+        conn = connection()
+    try:
+        current = conn.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
+        return hmac.compare_digest(claimed.encode(), current.encode())
+    finally:
+        if own_connection:
+            conn.close()
+
 def normalize(email):
     return (email or "").strip().lower()
 
@@ -142,6 +156,7 @@ def admin():
             con.execute("DELETE FROM test_answers")
             con.execute("DELETE FROM test_participants")
             con.execute("DELETE FROM test_songs")
+            con.execute("UPDATE test_settings SET value=? WHERE key='invite'", (secrets.token_urlsafe(32),))
             con.commit()
             for name in filenames:
                 try: os.remove(os.path.join(TEST_UPLOADS, name))
@@ -170,9 +185,9 @@ def admin():
 def survey():
     con = connection()
     token = con.execute("SELECT value FROM test_settings WHERE key='invite'").fetchone()[0]
-    if request.args.get("invite") and hmac.compare_digest(request.args["invite"], token):
-        session["test_mode_invited"] = True
-    if not (admin_only() or session.get("test_mode_invited")):
+    if request.args.get("invite") and hmac.compare_digest(request.args["invite"].encode(), token.encode()):
+        session["test_mode_invite"] = token
+    if not (admin_only() or invited(con)):
         con.close()
         return "Απαιτείται σύνδεσμος πρόσκλησης για τη δοκιμή.", 403
     songs = songs_for(con)
@@ -194,6 +209,8 @@ def survey():
 
 @test_bp.route("/audio/<path:filename>")
 def audio(filename):
+    if not (admin_only() or invited()):
+        return "Forbidden", 403
     con = connection()
     exists = con.execute("SELECT 1 FROM test_songs WHERE filename=?", (filename,)).fetchone()
     con.close()
@@ -217,15 +234,15 @@ def validate(d):
         return "Ο ταχυδρομικός κώδικας πρέπει να έχει 5 ψηφία."
     if d["gender"] not in ("","Γυναίκα","Άνδρας","Άλλο","Δεν επιθυμώ να απαντήσω") or d["listening_duration"] not in ("","Κάτω από 30 λεπτά","30–60 λεπτά","1–2 ώρες","2–4 ώρες","Πάνω από 4 ώρες"):
         return "Μη έγκυρη επιλογή προφίλ."
-    if not all([d["name"], d["weekly_stations"], d["age"], d["area"], d["email"], d["favorite_station"], d["listening_places"], d["listening_method"], d["listening_times"]]):
-        return "Λείπουν υποχρεωτικά πεδία."
-    if d["favorite_station"] in d["weekly_stations"] or ("Κανέναν άλλο" in d["weekly_stations"] and len(d["weekly_stations"]) > 1):
-        return "Το αγαπημένο ραδιόφωνο δεν μπορεί να επιλεγεί και στη δεύτερη ερώτηση."
-    return None
+    return current_app.config["TEST_VALIDATE_FN"](
+        **{key: d[key] for key in ("name", "age", "area", "email", "favorite_station",
+                                  "weekly_stations", "listening_places", "listening_method", "listening_times")},
+        allowed_age_groups=current_app.config["TEST_AGE_GROUPS"]
+    )
 
 @test_bp.route("/check-email", methods=["POST"])
 def check_email():
-    if not (admin_only() or session.get('test_mode_invited')): return 'Forbidden', 403
+    if not (admin_only() or invited()): return 'Forbidden', 403
     d = fields()
     err = validate(d)
     if err: return jsonify(ok=False, error=err), 400
@@ -237,7 +254,7 @@ def check_email():
 
 @test_bp.route("/submit", methods=["POST"])
 def submit():
-    if not (admin_only() or session.get('test_mode_invited')): return 'Forbidden', 403
+    if not (admin_only() or invited()): return 'Forbidden', 403
     d = fields()
     err = validate(d)
     if err: return err, 400
@@ -606,7 +623,7 @@ def song_history():
             else:
                 con.execute("INSERT INTO test_history_snapshots(label,created_at,results,fingerprint) VALUES (?,?,?,?)",(label,datetime.now().isoformat(),raw,fingerprint))
                 con.commit()
-                return redirect(url_for("test_mode.song_history"))
+                return redirect(url_for("test_mode.song_history",view="researches"))
             con.rollback()
         if demo:
             snapshots = []
@@ -616,7 +633,7 @@ def song_history():
                     results.append(dict(ARTIST=artist,TITLE=title,N=n,POSITIVE=[69,72,75,73,78][i]-j*3,BURN=[7,8,12,11,9][i]+j,TOTAL_SCORE=[52,55,57,56,60][i]-j*2))
                 snapshots.append(dict(label="Demo "+month,created_at=month,results=results))
         else:
-            snapshots = [dict(label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
+            snapshots = [dict(id=s["id"],label=s["label"],created_at=s["created_at"],results=json.loads(s["results"])) for s in con.execute("SELECT * FROM test_history_snapshots ORDER BY id")]
         library = {}
         for snap in snapshots:
             for s in snap["results"]:
@@ -629,7 +646,36 @@ def song_history():
             return render_music_library(con, library, demo)
         title,artist = request.args.get("title"),request.args.get("artist","")
         selected = library.get((artist,title),[]) if title else []
-        return render_template("song_history.html",demo=demo,library=sorted(library.items()),selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"])
+        return render_template("song_history.html",demo=demo,library=sorted(library.items()),selected=selected,title=title,artist=artist,error=error,csrf=session["history_csrf"],snapshots=snapshots,archive_view=request.args.get("view","songs" if title else "researches"))
+    finally:
+        con.close()
+
+
+@test_bp.route("/history-export/<int:snapshot_id>")
+def history_export(snapshot_id):
+    if not admin_only():
+        return redirect(url_for("admin_login"))
+    import json
+    con = connection()
+    try:
+        table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_history_snapshots'").fetchone()
+        row = con.execute("SELECT * FROM test_history_snapshots WHERE id=?", (snapshot_id,)).fetchone() if table else None
+        if not row:
+            return "Archive not found", 404
+        results = json.loads(row["results"])
+        out = BytesIO()
+        with pd.ExcelWriter(out, engine="openpyxl") as writer:
+            pd.DataFrame(results).to_excel(writer,index=False,sheet_name="Archived Summary")
+            pd.DataFrame([{"Research":row["label"],"Saved at":row["created_at"],"Note":"Aggregated snapshot only; no individual participant data."}]).to_excel(writer,index=False,sheet_name="Research")
+            for ws in writer.book.worksheets:
+                ws.freeze_panes = "A2"
+                for cells in ws.columns:
+                    for cell in cells:
+                        if cell.data_type == "f":
+                            cell.data_type = "s"
+        out.seek(0)
+        return send_file(out,as_attachment=True,download_name=f"love975-test-history-{snapshot_id}.xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     finally:
         con.close()
 
