@@ -7,7 +7,7 @@ import os
 import sqlite3
 import secrets
 import hmac
-from datetime import datetime
+from datetime import datetime, date
 from io import BytesIO
 import pandas as pd
 from flask import Blueprint, request, render_template, redirect, url_for, session, jsonify, send_file, send_from_directory, current_app
@@ -35,6 +35,15 @@ def connection():
         weekly_stations TEXT, listening_places TEXT, listening_method TEXT,
         listening_times TEXT, created_at TEXT)""")
     con.execute("BEGIN IMMEDIATE")
+    song_columns = {row[1] for row in con.execute("PRAGMA table_info(test_songs)")}
+    if "year" not in song_columns:
+        con.execute("ALTER TABLE test_songs ADD COLUMN year INTEGER")
+        # Preserve only previously confirmed manual years; never promote suggestions.
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_song_metadata'").fetchone():
+            for song in con.execute("SELECT id,artist,title FROM test_songs").fetchall():
+                cached = con.execute("SELECT year FROM test_song_metadata WHERE key=? AND source='manual'", (song_key(song["artist"],song["title"]),)).fetchone()
+                if cached and valid_year(cached["year"]):
+                    con.execute("UPDATE test_songs SET year=? WHERE id=?", (cached["year"],song["id"]))
     existing = {row[1] for row in con.execute("PRAGMA table_info(test_participants)")}
     for column in ("gender","postal_code","listening_duration"):
         if column not in existing:
@@ -88,6 +97,23 @@ def metadata_suggestion(song):
     title=titles.get(title.casefold(),title)
     return dict(artist=artist,title=title) if artist and (artist!=(song["artist"] or "") or title!=song["title"]) else None
 
+def valid_year(value):
+    return type(value) is int and 1900 <= value <= date.today().year
+
+def parse_year(value):
+    value = str(value or "").strip()
+    if not value:
+        return None
+    if len(value) != 4 or not value.isascii() or not value.isdigit() or not valid_year(int(value)):
+        raise ValueError("Το έτος πρέπει να είναι μεταξύ 1900 και " + str(date.today().year) + ".")
+    return int(value)
+
+def song_key(artist, title):
+    import re, unicodedata
+    def norm(s):
+        return " ".join(re.findall(r"\w+", "".join(ch for ch in unicodedata.normalize("NFKD",(s or "").casefold()) if not unicodedata.combining(ch))))
+    return norm(artist)+"|"+norm(title)
+
 def songs_for(con):
     return con.execute("SELECT * FROM test_songs ORDER BY id").fetchall()
 
@@ -102,7 +128,17 @@ def admin():
         if action == "upload":
             count = con.execute("SELECT COUNT(*) FROM test_songs").fetchone()[0]
             added = 0
-            for f in request.files.getlist("songs"):
+            files = request.files.getlist("songs")
+            values = request.form.getlist("years")
+            if values and len(values) != len(files):
+                con.close()
+                return "Invalid upload years", 400
+            try:
+                years = [parse_year(value) for value in values] if values else [None]*len(files)
+            except ValueError as exc:
+                con.close()
+                return str(exc),400
+            for f,year in zip(files,years):
                 if count + added >= 30:
                     break
                 if not f or "." not in f.filename or f.filename.rsplit(".",1)[1].lower() not in ALLOWED:
@@ -114,8 +150,8 @@ def admin():
                 artist, title = split_song_name(stem)
                 filename = datetime.now().strftime("%Y%m%d%H%M%S%f") + "_" + secure_filename(original)
                 f.save(os.path.join(TEST_UPLOADS, filename))
-                con.execute("INSERT INTO test_songs (title,artist,filename,original_filename,created_at) VALUES (?,?,?,?,?)",
-                            (title,artist,filename,original,datetime.now().isoformat()))
+                con.execute("INSERT INTO test_songs (title,artist,filename,original_filename,created_at,year) VALUES (?,?,?,?,?,?)",
+                            (title,artist,filename,original,datetime.now().isoformat(),year))
                 added += 1
             con.commit()
             msg = f"Προστέθηκαν {added} δοκιμαστικά τραγούδια."
@@ -126,8 +162,16 @@ def admin():
             if action=="edit_song":
                 artist=request.form.get("artist","").strip()
                 title=request.form.get("title","").strip()
+                try:
+                    year = parse_year(request.form.get("year"))
+                except ValueError as exc:
+                    con.close()
+                    return str(exc),400
                 if title and len(title)<=500 and len(artist)<=500:
-                    con.execute("UPDATE test_songs SET artist=?,title=? WHERE id=?",(artist,title,request.form.get("song_id")))
+                    if "year" in request.form:
+                        con.execute("UPDATE test_songs SET artist=?,title=?,year=? WHERE id=?",(artist,title,year,request.form.get("song_id")))
+                    else:
+                        con.execute("UPDATE test_songs SET artist=?,title=? WHERE id=?",(artist,title,request.form.get("song_id")))
                     msg="Τα στοιχεία ενημερώθηκαν."
                 else:
                     msg="Απαιτείται έγκυρος τίτλος."
@@ -179,7 +223,7 @@ def admin():
     summary = summary_for(con)
     con.close()
     return render_template("test_admin.html", songs=songs, participants_count=participants,
-                           summary=summary, message=msg, invite_token=invite_token, song_edit_csrf=session["song_edit_csrf"], proposals={s["id"]:metadata_suggestion(s) for s in songs})
+                           summary=summary, message=msg, invite_token=invite_token, max_year=date.today().year, song_edit_csrf=session["song_edit_csrf"], proposals={s["id"]:metadata_suggestion(s) for s in songs})
 
 @test_bp.route("/")
 def survey():
@@ -295,7 +339,7 @@ def summary_for(con):
     result = []
     for song in songs_for(con):
         rows = con.execute("SELECT answer_code FROM test_answers WHERE song_id=?", (song["id"],)).fetchall()
-        item = {"TITLE":song["title"], "ARTIST":song["artist"],
+        item = {"TITLE":song["title"], "ARTIST":song["artist"],"YEAR":song["year"],"DECADE":str(song["year"]//10*10)+"s" if song["year"] else "",
                 **metrics_from_counts(counts_for_rows(rows), len(rows))}
         for age in AGE_GROUPS:
             age_rows = con.execute("""SELECT a.answer_code FROM test_answers a
@@ -321,11 +365,11 @@ def export_excel():
             rows = con.execute("""SELECT a.answer_code FROM test_answers a
                 JOIN test_participants p ON p.id=a.participant_id
                 WHERE a.song_id=? AND p.age=?""",(song["id"],age)).fetchall()
-            ages.append({"TITLE":song["title"],"ARTIST":song["artist"],"AGE_GROUP":age,
+            ages.append({"TITLE":song["title"],"ARTIST":song["artist"],"YEAR":song["year"],"AGE_GROUP":age,
                          **metrics_from_counts(counts_for_rows(rows),len(rows))})
     raw = con.execute("""SELECT p.id AS participant_id,p.name,p.age,p.area,p.email,p.marketing_consent,
        p.favorite_station,p.weekly_stations,p.listening_places,p.listening_method,p.listening_times,
-       s.artist,s.title,a.answer_code,a.answered_at
+       s.artist,s.title,s.year,a.answer_code,a.answered_at
        FROM test_answers a JOIN test_participants p ON p.id=a.participant_id
        JOIN test_songs s ON s.id=a.song_id ORDER BY p.id,s.id""").fetchall()
     participants = con.execute("SELECT * FROM test_participants ORDER BY id").fetchall()
@@ -429,111 +473,13 @@ def analytics():
             music = []
             for song in songs_for(con):
                 answers = [a for a in con.execute("SELECT participant_id, answer_code FROM test_answers WHERE song_id=?", (song["id"],)) if a["participant_id"] in ids]
-                music.append(dict(TITLE=song["title"], ARTIST=song["artist"], **metrics(counts(answers), len(answers))))
+                music.append(dict(TITLE=song["title"], ARTIST=song["artist"], YEAR=song["year"], **metrics(counts(answers), len(answers))))
             music.sort(key=lambda r:r["TOTAL_SCORE"], reverse=True)
         song_count = len(songs_for(con))
     finally:
         con.close()
     return render_template("audience_analytics.html", audience=audience,
                            summary=summary, song_count=song_count, view=view, music=music, options=options, selected=selected, period=period)
-
-
-@test_bp.route("/metadata/year", methods=["POST"])
-def metadata_year():
-    if not admin_only():
-        return jsonify(error="Forbidden"), 403
-    import json, re, unicodedata, time
-    from urllib.request import Request, urlopen
-    from urllib.parse import urlencode
-    from datetime import date
-    data = request.get_json(silent=True) or {}
-    artist = str(data.get("artist","")).strip()[:200]
-    title = str(data.get("title","")).strip()[:200]
-    if not artist or not title:
-        return jsonify(year=None,status="missing")
-    def norm(s):
-        return " ".join(re.findall(r"\w+", "".join(ch for ch in unicodedata.normalize("NFKD",s.casefold()) if not unicodedata.combining(ch))))
-    key = norm(artist)+"|"+norm(title)
-    con = connection()
-    try:
-        con.execute("CREATE TABLE IF NOT EXISTS test_song_metadata (key TEXT PRIMARY KEY, year INTEGER, source TEXT, mbid TEXT)")
-        con.commit()
-        cached = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
-        if cached and data.get("manual") is None and (cached["source"] == "manual" or not data.get("review")):
-            return jsonify({**dict(cached), "status":"cached"})
-        if data.get("cache_only") is True:
-            return jsonify({**dict(cached), "status":"cached"}) if cached else jsonify(year=None,status="missing")
-        if data.get("manual") is not None:
-            year = data["manual"]
-            if type(year) is not int or not 1900 <= year <= date.today().year:
-                return jsonify(error="Invalid year"),400
-            con.execute("INSERT OR REPLACE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,"manual",None))
-            con.commit()
-            return jsonify(year=year,source="manual",status="saved")
-        def quote(s):
-            return '"' + re.sub(r'[^\w\s]', ' ', s) + '"'
-        query = "recording:"+quote(title)+" AND artist:"+quote(artist)
-        req = Request("https://musicbrainz.org/ws/2/recording?"+urlencode({"query":query,"fmt":"json","limit":100}),headers={"User-Agent":"LoveResearchTest/2.0 (https://github.com/dpsematikas-cmd/love975-online-research)"})
-        try:
-            with urlopen(req,timeout=8) as response:
-                records = json.load(response).get("recordings",[])
-        except Exception:
-            records = []
-        candidates = []
-        alternatives = []
-        for rec in records:
-            if rec.get("video") or re.search(r"\b(live|demo|remix|karaoke|acoustic|rehearsal)\b", rec.get("disambiguation",""), re.I):
-                continue
-            credit = "".join(a.get("name",a.get("artist",{}).get("name",""))+a.get("joinphrase","") for a in rec.get("artist-credit",[]))
-            aliases = [a.get("name","") for a in rec.get("artist-credit",[])]
-            first = rec.get("first-release-date","") or ""
-            if norm(rec.get("title","")) == norm(title) and (norm(credit) == norm(artist) or norm(artist) in [norm(a) for a in aliases]) and first[:4].isdigit():
-                year = int(first[:4])
-                if 1900 <= year <= date.today().year:
-                    releases = rec.get("releases", [])
-                    official = [rel for rel in releases if rel.get("status") == "Official" and not set(rel.get("release-group",{}).get("secondary-types",[])) & {"Live","Compilation","Remix","DJ-mix"}]
-                    if releases and not official:
-                        continue
-                    candidates.append((year,rec["id"]))
-                    for rel in official:
-                        rd = rel.get("date","") or ""
-                        if rd[:4].isdigit() and 1900 <= int(rd[:4]) <= date.today().year:
-                            alternatives.append(dict(year=int(rd[:4]), album=rel.get("title",""), mbid=rec["id"], source="MusicBrainz"))
-                    alternatives.append(dict(year=year,album="",mbid=rec["id"],source="MusicBrainz"))
-        apple = []
-        if not candidates or len({y for y,_ in candidates}) > 1:
-            try:
-                req2 = Request("https://itunes.apple.com/search?"+urlencode({"term":artist+" "+title,"entity":"song","limit":25,"country":"GR"}),headers={"User-Agent":"LoveResearchTest/2.0"})
-                with urlopen(req2,timeout=8) as response:
-                    tracks = json.load(response).get("results",[])
-                for track in tracks:
-                    first = track.get("releaseDate","") or ""
-                    if norm(track.get("trackName","")) == norm(title) and norm(track.get("artistName","")) == norm(artist) and first[:4].isdigit():
-                        year = int(first[:4])
-                        if 1900 <= year <= date.today().year:
-                            apple.append(year)
-            except Exception:
-                pass
-        if data.get("review"):
-            unique = {(a["year"],a["album"]):a for a in alternatives}
-            for y in apple:
-                unique.setdefault((y,"iTunes"),dict(year=y,album="",source="iTunes"))
-            return jsonify(candidates=sorted(unique.values(),key=lambda a:(a["year"],not bool(a["album"])))[:40],status="review")
-        if candidates:
-            year,mbid = min(candidates)
-            source = "MusicBrainz" if len({y for y,_ in candidates}) == 1 else "MusicBrainz (πιθανή αρχική κυκλοφορία)"
-            if year in apple:
-                source += " + iTunes"
-        elif apple:
-            year,mbid,source = min(apple),None,"iTunes (πιθανή επανέκδοση)"
-        else:
-            return jsonify(year=None,status="review")
-        con.execute("INSERT OR IGNORE INTO test_song_metadata VALUES (?,?,?,?)",(key,year,source,mbid))
-        con.commit()
-        saved = con.execute("SELECT year,source,mbid FROM test_song_metadata WHERE key=?", (key,)).fetchone()
-        return jsonify({**dict(saved), "status":"matched"})
-    finally:
-        con.close()
 
 
 @test_bp.route("/station-profile", methods=["GET","POST"])
